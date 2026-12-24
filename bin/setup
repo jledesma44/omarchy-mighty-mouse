@@ -55,7 +55,39 @@ EDIT="$PLUGIN_DIR/bin/edit-line"
 added_binding=0
 added_flags=()
 created_files=()
-accessibility_before=$("$PLUGIN_DIR/bin/settings" get 2>/dev/null | jq -r '.accessibility // false' 2>/dev/null || echo false)
+SETTINGS="$HOME/.config/omarchy/mighty-mouse.json"
+GSCHEMA=org.gnome.desktop.interface
+GKEY=toolkit-accessibility
+gsettings_before=$(gsettings get "$GSCHEMA" "$GKEY" 2>/dev/null) || gsettings_before=unknown
+bus_before=$(busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled 2>/dev/null) || bus_before=unknown
+settings_backup=""
+accessibility_changed=0
+
+config_errors() {
+  local out
+  out=$(hyprctl configerrors -j 2>/dev/null) || return 1
+  jq -er 'if type == "array" then map(select(type == "string" and length > 0)) | join("\n") else error("not a list") end' <<<"$out" 2>/dev/null
+}
+
+restore_accessibility() {
+  ((accessibility_changed)) || return 0
+  if [[ -n $settings_backup ]]; then
+    if [[ $settings_backup == none ]]; then
+      rm -f -- "$SETTINGS"
+    else
+      cp -- "$settings_backup" "$SETTINGS.mighty-mouse.tmp" && mv -f -- "$SETTINGS.mighty-mouse.tmp" "$SETTINGS"
+    fi
+  fi
+  if [[ $gsettings_before == true || $gsettings_before == false ]] &&
+    [[ $(gsettings get "$GSCHEMA" "$GKEY" 2>/dev/null) != "$gsettings_before" ]]; then
+    gsettings set "$GSCHEMA" "$GKEY" "$gsettings_before" && echo "  restored $GKEY to $gsettings_before" >&2
+  fi
+  if [[ $bus_before == "b true" || $bus_before == "b false" ]] &&
+    [[ $(busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled 2>/dev/null) != "$bus_before" ]]; then
+    busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "${bus_before#b }" &&
+      echo "  restored the accessibility bus to ${bus_before#b }" >&2
+  fi
+}
 
 rollback() {
   trap - ERR
@@ -72,12 +104,13 @@ rollback() {
   for conf in "${created_files[@]}"; do
     [[ -f $conf && ! -s $conf ]] && rm -f -- "$conf"
   done
-  if [[ $accessibility_before != true ]]; then
-    "$PLUGIN_DIR/bin/settings" set accessibility false >/dev/null 2>&1 || true
-  fi
+  restore_accessibility || true
   hyprctl reload >/dev/null 2>&1 || true
 }
-errors_before=$(hyprctl configerrors 2>/dev/null || true)
+if ! errors_before=$(config_errors); then
+  echo "setup: could not read Hyprland's config errors (is Hyprland running?); nothing was changed" >&2
+  exit 1
+fi
 trap 'rollback; exit 1' ERR
 
 step "Adding the keybinds to $BINDINGS"
@@ -93,6 +126,13 @@ else
 fi
 
 step "Turning on accessibility"
+if [[ -f $SETTINGS ]]; then
+  settings_backup="$STATE_DIR/mighty-mouse.json.bak.$(date +%s)"
+  cp -- "$SETTINGS" "$settings_backup"
+else
+  settings_backup=none
+fi
+accessibility_changed=1
 "$PLUGIN_DIR/bin/settings" set accessibility true >/dev/null
 
 if [[ $browser_flags == ask ]]; then
@@ -122,7 +162,11 @@ fi
 
 step "Reloading Hyprland"
 hyprctl reload >/dev/null
-errors=$(hyprctl configerrors 2>/dev/null || true)
+if ! errors=$(config_errors); then
+  warn "Could not read Hyprland's config errors after reloading, so setup can't confirm the config is valid."
+  rollback
+  exit 1
+fi
 if [[ -n ${errors//[[:space:]]/} && $errors != "$errors_before" ]]; then
   warn "Hyprland reported config errors:"
   echo "$errors" >&2
