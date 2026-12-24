@@ -1,0 +1,130 @@
+# Mighty Mouse
+
+Use your mouse from the keyboard in Omarchy. Press a shortcut and Mighty Mouse puts short labels on every button and link in the focused window: type a label to click it. When an app doesn't share its buttons, a lettered grid lets you click anywhere. Scroll mode finds each scrollable section of a page so you can pick which one to scroll, search mode finds buttons by name, and pointer mode drives the real pointer with H J K L.
+
+![Mighty Mouse labels on an app](preview.png)
+
+Built for Omarchy 4.6. It runs inside the Omarchy shell as a bar widget plus an overlay.
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/jledesma44/omarchy-mighty-mouse.git --enable
+~/.config/omarchy/plugins/jledesma44.mighty-mouse/bin/setup
+```
+
+Run `setup` in a terminal: it may ask for your password to install packages. It:
+
+1. Installs `python-gobject`, `at-spi2-core` and `jq` if they're missing, and `wlrctl` from the AUR (used to click and scroll).
+2. Adds one line to `~/.config/hypr/bindings.lua` that loads the plugin's keybinds. The line skips loading if the plugin folder is gone, so removing the plugin can't break Hyprland. A backup of the file goes to `~/.local/state/mighty-mouse/`.
+3. Turns on accessibility (AT-SPI), which is how apps tell Mighty Mouse where their buttons are.
+4. Asks whether to add `--force-renderer-accessibility` to the flags files of Chrome, Chromium and Brave, so labels work inside web pages.
+5. Enables the plugin and reloads Hyprland.
+
+Then close and reopen any apps that were already running, so they start sharing their buttons.
+
+`setup --yes` skips the questions; `setup --no-browser-flags` leaves browser flags alone.
+
+## Use it
+
+| Shortcut | Mode |
+|---|---|
+| `Super` `;` | Labels on the focused window |
+| `Super` `'` | Scroll mode |
+| `Super` `.` | Search mode |
+| `Super` `P` | Pointer mode |
+
+You can change every shortcut in the settings panel.
+
+### Labels and grid
+
+| Key | Action |
+|---|---|
+| Label letters | Click that item |
+| `Ctrl` on the last letter | Open it in a new tab (middle-click) |
+| `Tab` | Switch between labels and the grid |
+| Grid letters, then `Q`–`C` | Pick a cell, then the part of it to click; `Space` clicks its centre |
+| `Shift` with a click key | Right-click |
+| `/` | Search the labelled items |
+| `Backspace` | Go back a step |
+| `Esc` | Close |
+
+If an app shares nothing (a terminal, a game), the grid opens straight away.
+
+With **Click automatically** turned off (settings, Clicking tab), typing a label only selects the item; `Space` or `Enter` clicks it and `Ctrl` `Enter` opens it in a new tab.
+
+### Scroll mode
+
+Every scrollable section gets an outline and a number. Section 1, usually the whole page, is selected first.
+
+| Key | Action |
+|---|---|
+| `J` / `K` | Scroll down / up |
+| `H` / `L` | Scroll left / right |
+| `D` / `U` | Bigger jump down / up |
+| `G` / `g` | Bottom / top |
+| `Tab` or `1`–`9` | Pick another section |
+| `Esc`, `Enter` or `Space` | Done; the pointer goes back where it was |
+
+### Search mode
+
+Type part of a button's or link's name. `Tab` and `Shift` `Tab` move between matches, `Enter` clicks, `Ctrl` `Enter` opens in a new tab, `Shift` `Enter` right-clicks.
+
+### Pointer mode
+
+| Keys | Action |
+|---|---|
+| Hold `D` + `H` `J` `K` `L` | Move the pointer |
+| Add `S` | Slower, for precise positioning |
+| Add `F` | Faster |
+| `D` + `V` | Left-click (`Ctrl` for middle-click) |
+| `D` + `N` | Right-click |
+| `D` + `C` + `J`/`K` | Scroll down / up |
+| `D` + `C` + `H`/`L` | Scroll left / right |
+| `Esc`, `Enter` or `Super` `P` | Leave pointer mode |
+
+Pointer mode keeps the cursor visible while it's open, and closes itself if a menu or panel takes the keyboard.
+
+## Settings
+
+Click the mouse icon on the bar (right-click it to show labels). Use `H`/`L` to change tab, `J`/`K` to pick a row, and `Space` or `Enter` to change it.
+
+- **General:** turn the keybinds on or off, accessibility, and the main shortcut.
+- **Clicking:** click automatically, or select first and confirm with `Space`/`Enter`.
+- **Scrolling:** the scroll shortcut and scroll speed.
+- **Search** and **Pointer:** their shortcuts.
+
+Settings are saved in `~/.config/omarchy/mighty-mouse.json`.
+
+## Which apps work
+
+| Apps | Labels |
+|---|---|
+| Qt and GTK apps (Folio, settings windows, file managers) | Yes |
+| Firefox | Yes, including web pages |
+| Chrome, Chromium, Brave | Yes, with `--force-renderer-accessibility` (setup can add it) |
+| Electron apps (Obsidian, Spotify, VS Code…) | Yes, when started with `--force-renderer-accessibility`. Add it to the app's flags file, e.g. `~/.config/obsidian/user-flags.conf` or `~/.config/spotify-flags.conf` |
+| Terminals, games | No; use the grid or pointer mode |
+
+## Troubleshooting
+
+- **Only the grid shows up:** the app started before accessibility was on. Close and reopen it. If it still happens, check the Accessibility toggle in settings.
+- **A Chromium-based app shows only its toolbar:** it needs `--force-renderer-accessibility` (see above), then a restart.
+- **The keybinds don't work:** run `setup` again, then `hyprctl configerrors`.
+
+## Uninstall
+
+```bash
+~/.config/omarchy/plugins/jledesma44.mighty-mouse/bin/uninstall
+omarchy plugin remove jledesma44.mighty-mouse
+```
+
+`uninstall` removes the keybind line and any browser flags that setup added, and asks whether to turn accessibility off and delete your settings. Packages stay installed.
+
+## What it runs
+
+Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window.
+
+## License
+
+MIT

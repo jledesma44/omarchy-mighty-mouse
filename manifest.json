@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "jledesma44.mighty-mouse",
+  "name": "Mighty Mouse",
+  "version": "1.0.0",
+  "author": "jledesma44",
+  "license": "MIT",
+  "description": "Use your mouse from the keyboard: labels on clickable items, a click grid, scroll sections, search, and a keyboard-driven pointer",
+  "kinds": ["bar-widget", "overlay"],
+  "entryPoints": { "barWidget": "BarWidget.qml", "overlay": "Overlay.qml" },
+  "keepLoaded": true,
+  "barWidget": {
+    "displayName": "Mighty Mouse",
+    "description": "Mighty Mouse settings",
+    "category": "Utilities",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

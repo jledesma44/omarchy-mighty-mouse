@@ -1,0 +1,114 @@
+#!/bin/bash
+# Finish installing Mighty Mouse after `omarchy plugin add`.
+#   setup [--yes] [--no-browser-flags]
+
+set -euo pipefail
+
+ID="jledesma44.mighty-mouse"
+PLUGIN_DIR="$HOME/.config/omarchy/plugins/$ID"
+BINDINGS="$HOME/.config/hypr/bindings.lua"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mighty-mouse"
+MARKER="-- Mighty Mouse keybinds"
+LINE="do local p = os.getenv(\"HOME\") .. \"/.config/omarchy/plugins/$ID/hyprland.lua\"; local f = io.open(p); if f then f:close(); dofile(p) end end $MARKER"
+FLAG="--force-renderer-accessibility"
+
+assume_yes=0
+browser_flags=ask
+for arg in "$@"; do
+  case $arg in
+  --yes | -y) assume_yes=1 ;;
+  --no-browser-flags) browser_flags=no ;;
+  -h | --help)
+    echo "Usage: setup [--yes] [--no-browser-flags]"
+    exit 0
+    ;;
+  *)
+    echo "setup: unknown option: $arg" >&2
+    exit 2
+    ;;
+  esac
+done
+
+step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+warn() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
+
+confirm() {
+  ((assume_yes)) && return 0
+  [[ -t 0 && -t 1 ]] || return 1
+  gum confirm "$1"
+}
+
+[[ $EUID -ne 0 ]] || { echo "setup: run as your user, not root" >&2; exit 1; }
+command -v hyprctl >/dev/null || { echo "setup: Hyprland is required" >&2; exit 1; }
+[[ -f $PLUGIN_DIR/manifest.json ]] || {
+  echo "setup: install the plugin first: omarchy plugin add https://github.com/jledesma44/omarchy-mighty-mouse.git --enable" >&2
+  exit 1
+}
+
+step "Installing dependencies"
+omarchy pkg add python-gobject at-spi2-core jq
+if ! omarchy pkg aur add wlrctl; then
+  warn "Could not install wlrctl from the AUR. Labels and search still work; grid, scroll and pointer mode need it to click and scroll."
+fi
+
+step "Adding the keybinds to $BINDINGS"
+[[ -f $BINDINGS ]] || { echo "setup: $BINDINGS not found" >&2; exit 1; }
+mkdir -p "$STATE_DIR"
+cp -- "$BINDINGS" "$STATE_DIR/bindings.lua.bak.$(date +%s)"
+python3 -I - "$BINDINGS" "$ID/hyprland.lua" "$LINE" <<'EOF'
+import sys
+path, needle, line = sys.argv[1:4]
+with open(path) as f:
+    lines = f.read().splitlines()
+kept = [l for l in lines if needle not in l]
+kept.append(line)
+with open(path, "w") as f:
+    f.write("\n".join(kept) + "\n")
+EOF
+
+step "Turning on accessibility"
+"$PLUGIN_DIR/bin/settings" set accessibility true >/dev/null
+
+if [[ $browser_flags == ask ]]; then
+  confirm "Let Chrome, Chromium and Brave share their page content, so labels work on web pages?" && browser_flags=yes || browser_flags=no
+fi
+if [[ $browser_flags == yes ]]; then
+  step "Adding $FLAG to browser flags"
+  mkdir -p "$STATE_DIR"
+  for pair in chromium:chromium-flags.conf google-chrome-stable:chrome-flags.conf brave:brave-flags.conf; do
+    command -v "${pair%%:*}" >/dev/null || continue
+    conf="$HOME/.config/${pair#*:}"
+    if [[ -f $conf ]] && grep -qxF -- "$FLAG" "$conf"; then
+      continue
+    fi
+    echo "$FLAG" >>"$conf"
+    echo "$conf" >>"$STATE_DIR/flag-files"
+    echo "  $conf"
+  done
+fi
+
+step "Enabling the plugin"
+if ! omarchy plugin list --json 2>/dev/null | jq -e --arg id "$ID" 'map(select(.id == $id and .enabled)) | length > 0' >/dev/null; then
+  omarchy plugin enable "$ID"
+fi
+
+step "Reloading Hyprland"
+hyprctl reload >/dev/null
+errors=$(hyprctl configerrors 2>/dev/null || true)
+if [[ -n ${errors//[[:space:]]/} ]]; then
+  warn "Hyprland reported config errors:"
+  echo "$errors" >&2
+  exit 1
+fi
+
+cat <<EOF
+
+Mighty Mouse is ready.
+  Super+;   labels on the focused window (Tab for the grid, / to search)
+  Super+'   scroll mode
+  Super+.   search mode
+  Super+P   pointer mode (hold D and use H J K L)
+
+Close and reopen apps that were already running so they share their buttons.
+Click the mouse icon on the bar for settings.
+EOF
