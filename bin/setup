@@ -61,7 +61,40 @@ GKEY=toolkit-accessibility
 gsettings_before=$(gsettings get "$GSCHEMA" "$GKEY" 2>/dev/null) || gsettings_before=unknown
 bus_before=$(busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled 2>/dev/null) || bus_before=unknown
 settings_backup=""
+settings_written=""
 accessibility_changed=0
+
+file_hash() {
+  if [[ -f $1 ]]; then
+    sha256sum -- "$1" | cut -d' ' -f1
+  else
+    echo missing
+  fi
+}
+
+restore_settings() {
+  [[ -n $settings_backup ]] || return 0
+  local now
+  now=$(file_hash "$SETTINGS")
+  if [[ -z $settings_written || $now != "$settings_written" ]]; then
+    warn "  $SETTINGS changed after setup wrote it; leaving it as it is"
+    return 0
+  fi
+  if [[ $settings_backup == none ]]; then
+    rm -f -- "$SETTINGS" && echo "  removed $SETTINGS, which setup had created" >&2
+    return 0
+  fi
+  local real staged
+  real=$(realpath -m -- "$SETTINGS")
+  staged=$(mktemp "$(dirname -- "$real")/.mighty-mouse-settings.XXXXXXXX") || return 1
+  if cp -p -- "$settings_backup" "$staged" && [[ $(file_hash "$SETTINGS") == "$settings_written" ]] &&
+    mv -f -- "$staged" "$real"; then
+    echo "  restored $SETTINGS" >&2
+  else
+    rm -f -- "$staged"
+    warn "  could not restore $SETTINGS; its previous copy is $settings_backup"
+  fi
+}
 
 config_errors() {
   local out
@@ -71,13 +104,7 @@ config_errors() {
 
 restore_accessibility() {
   ((accessibility_changed)) || return 0
-  if [[ -n $settings_backup ]]; then
-    if [[ $settings_backup == none ]]; then
-      rm -f -- "$SETTINGS"
-    else
-      cp -- "$settings_backup" "$SETTINGS.mighty-mouse.tmp" && mv -f -- "$SETTINGS.mighty-mouse.tmp" "$SETTINGS"
-    fi
-  fi
+  restore_settings || true
   if [[ $gsettings_before == true || $gsettings_before == false ]] &&
     [[ $(gsettings get "$GSCHEMA" "$GKEY" 2>/dev/null) != "$gsettings_before" ]]; then
     gsettings set "$GSCHEMA" "$GKEY" "$gsettings_before" && echo "  restored $GKEY to $gsettings_before" >&2
@@ -127,13 +154,14 @@ fi
 
 step "Turning on accessibility"
 if [[ -f $SETTINGS ]]; then
-  settings_backup="$STATE_DIR/mighty-mouse.json.bak.$(date +%s)"
-  cp -- "$SETTINGS" "$settings_backup"
+  settings_backup=$(mktemp "$STATE_DIR/mighty-mouse.json.bak.XXXXXXXX")
+  cp -p -- "$SETTINGS" "$settings_backup"
 else
   settings_backup=none
 fi
 accessibility_changed=1
 "$PLUGIN_DIR/bin/settings" set accessibility true >/dev/null
+settings_written=$(file_hash "$SETTINGS")
 
 if [[ $browser_flags == ask ]]; then
   confirm "Let Chrome, Chromium and Brave share their page content, so labels work on web pages?" && browser_flags=yes || browser_flags=no
