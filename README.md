@@ -19,7 +19,9 @@ Run `setup` in a terminal: it may ask for your password to install packages. It:
 2. Adds one line to `~/.config/hypr/bindings.lua` that loads the plugin's keybinds. The line skips loading if the plugin folder is gone, so removing the plugin can't break Hyprland. A backup of the file goes to `~/.local/state/mighty-mouse/`.
 3. Turns on accessibility (AT-SPI), which is how apps tell Mighty Mouse where their buttons are.
 4. Asks whether to add `--force-renderer-accessibility` to the flags files of Chrome, Chromium and Brave, so labels work inside web pages.
-5. Enables the plugin and reloads Hyprland.
+5. Enables the plugin and reloads Hyprland. If the reload reports a new config error, setup undoes everything it changed in this run.
+
+Setup only adds its own exact lines and never rewrites anything else in those files. Edits go through `bin/edit-line`, which writes a staged copy and swaps it in, follows symlinks (so dotfiles managers keep working), and refuses to write if the file changed in the meantime.
 
 Then close and reopen any apps that were already running, so they start sharing their buttons.
 
@@ -119,11 +121,11 @@ Settings are saved in `~/.config/omarchy/mighty-mouse.json`.
 omarchy plugin remove jledesma44.mighty-mouse
 ```
 
-`uninstall` removes the keybind line and any browser flags that setup added, and asks whether to turn accessibility off and delete your settings. Packages stay installed.
+`uninstall` removes only the exact keybind line and the browser flags that setup recorded adding, and asks whether to turn accessibility off and delete your settings. Packages stay installed.
 
 ## What it runs
 
-Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window.
+Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
 
 ## License
 

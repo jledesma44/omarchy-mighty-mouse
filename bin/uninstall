@@ -19,33 +19,25 @@ confirm() {
   gum confirm "$1"
 }
 
-if [[ -f $BINDINGS ]] && grep -qF "$ID/hyprland.lua" "$BINDINGS"; then
+PLUGIN_DIR="$HOME/.config/omarchy/plugins/$ID"
+EDIT="$PLUGIN_DIR/bin/edit-line"
+LINE="do local p = os.getenv(\"HOME\") .. \"/.config/omarchy/plugins/$ID/hyprland.lua\"; local f = io.open(p); if f then f:close(); dofile(p) end end -- Mighty Mouse keybinds"
+[[ -x $EDIT ]] || { echo "uninstall: run this before removing the plugin ($EDIT is missing)" >&2; exit 1; }
+
+if [[ -f $BINDINGS ]] && grep -qxF -- "$LINE" "$BINDINGS"; then
   mkdir -p "$STATE_DIR"
   cp -- "$BINDINGS" "$STATE_DIR/bindings.lua.bak.$(date +%s)"
-  python3 -I - "$BINDINGS" "$ID/hyprland.lua" <<'EOF'
-import sys
-path, needle = sys.argv[1:3]
-with open(path) as f:
-    lines = f.read().splitlines()
-with open(path, "w") as f:
-    f.write("\n".join(l for l in lines if needle not in l) + "\n")
-EOF
-  echo "Removed the keybinds from $BINDINGS"
+  result=$("$EDIT" remove "$BINDINGS" "$LINE")
+  [[ $result == removed ]] && echo "Removed the keybind line from $BINDINGS"
+else
+  echo "The keybind line setup adds is not in $BINDINGS; leaving it unchanged"
 fi
 
 if [[ -f $STATE_DIR/flag-files ]]; then
   while IFS= read -r conf; do
-    [[ -f $conf ]] || continue
-    python3 -I - "$conf" "$FLAG" <<'EOF'
-import sys
-path, flag = sys.argv[1:3]
-with open(path) as f:
-    lines = f.read().splitlines()
-kept = [l for l in lines if l.strip() != flag]
-with open(path, "w") as f:
-    f.write("\n".join(kept) + ("\n" if kept else ""))
-EOF
-    echo "Removed $FLAG from $conf"
+    [[ -n $conf && -f $conf ]] || continue
+    result=$("$EDIT" remove "$conf" "$FLAG")
+    [[ $result == removed ]] && echo "Removed $FLAG from $conf"
   done <"$STATE_DIR/flag-files"
   rm -f -- "$STATE_DIR/flag-files"
 fi

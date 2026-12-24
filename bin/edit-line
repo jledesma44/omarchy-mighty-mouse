@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+# Add or remove one exact line in a config file.
+#   edit-line add FILE LINE     append LINE unless the file already has it; prints "added" or "present"
+#   edit-line remove FILE LINE  remove the last exact copy of LINE; prints "removed" or "absent"
+# Writes go to a staged copy beside the real file (symlinks are followed, not replaced),
+# and the swap is refused if the file changed while it was being edited.
+
+import os
+import sys
+import tempfile
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def write_staged(path, original, text):
+    real = os.path.realpath(path)
+    folder = os.path.dirname(real)
+    os.makedirs(folder, exist_ok=True)
+    fd, staged = tempfile.mkstemp(prefix=".mighty-mouse.", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(staged, os.stat(real).st_mode & 0o7777)
+        except FileNotFoundError:
+            os.chmod(staged, 0o644)
+        if read(real) != original:
+            raise SystemExit(f"edit-line: {path} changed while it was being edited; nothing was written")
+        os.replace(staged, real)
+    except BaseException:
+        if os.path.exists(staged):
+            os.unlink(staged)
+        raise
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] not in ("add", "remove"):
+        raise SystemExit("usage: edit-line add|remove FILE LINE")
+    action, path, line = sys.argv[1:]
+    if "\n" in line or not line.strip():
+        raise SystemExit("edit-line: LINE must be a single non-empty line")
+    original = read(path)
+    lines = (original or "").splitlines()
+
+    if action == "add":
+        if line in lines:
+            print("present")
+            return
+        body = original or ""
+        if body and not body.endswith("\n"):
+            body += "\n"
+        write_staged(path, original, body + line + "\n")
+        print("added")
+        return
+
+    if original is None or line not in lines:
+        print("absent")
+        return
+    index = len(lines) - 1 - lines[::-1].index(line)
+    del lines[index]
+    text = "\n".join(lines)
+    if text and (original.endswith("\n") or index < len(lines)):
+        text += "\n"
+    write_staged(path, original, text)
+    print("removed")
+
+
+main()

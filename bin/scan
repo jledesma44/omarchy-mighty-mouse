@@ -220,13 +220,15 @@ def scan(frame, window, chromium=False, scale=1.0, gecko=False):
         node, role = found[key]
         x0, y0, x1, y1 = key
         items.append({"x": wx + x0, "y": wy + y0, "w": x1 - x0, "h": y1 - y0, "role": role,
-                      "name": name_of(node)})
+                      "name": name_of(node, role)})
         refs.append((node, role))
     return items, refs, {"nodes": nodes, "seconds": round(time.monotonic() - start, 3),
                          "truncated": bool(stack)}
 
 
-def name_of(node):
+def name_of(node, role):
+    if role == "password text":
+        return ""
     for get in (node.get_name, node.get_description):
         try:
             text = " ".join((get() or "").split())
@@ -234,6 +236,8 @@ def name_of(node):
             text = ""
         if text:
             return text[:80]
+    if role in EDITABLE or holds_user_text(node):
+        return ""
     try:
         iface = node.get_text_iface()
         if iface is not None:
@@ -243,6 +247,14 @@ def name_of(node):
     except Exception:
         pass
     return ""
+
+
+def holds_user_text(node):
+    try:
+        st = node.get_state_set()
+    except Exception:
+        return True
+    return bool(st) and st.contains(Atspi.StateType.EDITABLE)
 
 
 SCROLL_ROLES = {"scroll pane", "viewport"}
