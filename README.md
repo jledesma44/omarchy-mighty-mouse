@@ -32,9 +32,10 @@ Then close and reopen any apps that were already running, so they start sharing 
 ```bash
 omarchy plugin update jledesma44.mighty-mouse
 omarchy restart shell
+hyprctl reload
 ```
 
-The restart matters: without it, the shell can keep running the old version. The bar disappears for a moment; your windows stay open.
+The last two matter: without them, the shell and the shortcuts can keep running the old version. The bar disappears for a moment; your windows stay open.
 
 ## Use it
 
@@ -44,6 +45,8 @@ The restart matters: without it, the shell can keep running the old version. The
 | `Super` `'` | Scroll mode |
 | `Super` `.` | Search mode |
 | `Super` `P` | Pointer mode |
+
+Press another mode's shortcut to switch straight to it, or the same one again to close. `Esc` closes from any mode.
 
 You can change every shortcut in the settings panel.
 
@@ -88,8 +91,8 @@ Type part of a button's or link's name. `Tab` and `Shift` `Tab` move between mat
 | Hold `D` + `H` `J` `K` `L` | Move the pointer |
 | Add `S` | Slower, for precise positioning |
 | Add `F` | Faster |
-| `D` + `V` | Left-click (`Ctrl` for middle-click) |
-| `D` + `N` | Right-click |
+| `V` | Left-click (`Ctrl` for middle-click) |
+| `N` | Right-click |
 | Hold `C` + `J`/`K` | Scroll down / up |
 | Hold `C` + `H`/`L` | Scroll left / right |
 | `Esc`, `Enter` or `Super` `P` | Leave pointer mode |
@@ -137,6 +140,11 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
 
 ## Changelog
+
+### 1.1.0
+
+- Switch modes directly: pressing another mode's shortcut goes straight to it, without pressing `Esc` first. Pressing the current mode's shortcut closes Mighty Mouse, now in every mode.
+- Pointer mode now clicks with `V` and right-clicks with `N`, without holding `D`. Holding `D` as well still works.
 
 ### 1.0.5
 

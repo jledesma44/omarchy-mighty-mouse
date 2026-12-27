@@ -79,16 +79,28 @@ Item {
     }
   }
 
+  function modeFamily(name) {
+    return ["scroll", "search", "pointer"].indexOf(name) >= 0 ? name : "labels"
+  }
+
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
+    var next = root.modeFamily(payload.mode)
+    if (root.opened) {
+      if (next === root.modeFamily(root.mode)) {
+        root.dismiss()
+        return
+      }
+      root.leaveMode()
+    }
     root.typed = ""
     root.pressed = false
     root.items = []
     root.status = ""
     root.loaded = false
     root.showLoading = false
-    root.mode = ["scroll", "search", "pointer"].indexOf(payload.mode) >= 0 ? payload.mode : "labels"
+    root.mode = next
     root.query = ""
     root.searchHits = []
     root.matchIndex = 0
@@ -135,17 +147,21 @@ Item {
     helper.running = true
   }
 
-  function close() {
+  function leaveMode() {
     if (root.opened && root.mode === "scroll") Quickshell.execDetached([root.scrollPath, "restore"])
     root.releaseHolds()
     if (pointer.running && pointer.stdinEnabled) {
       pointer.write("quit\n")
       pointer.stdinEnabled = false
     }
-    root.opened = false
     loadingDelay.stop()
     statusClose.stop()
     if (helper.running && !root.pressed) root.send("cancel")
+  }
+
+  function close() {
+    root.leaveMode()
+    root.opened = false
   }
 
   function dismiss() {
@@ -161,7 +177,7 @@ Item {
   }
 
   function received(line) {
-    if (root.loaded) return
+    if (root.loaded || root.restarting) return
     root.loaded = true
     loadingDelay.stop()
     root.showLoading = false
@@ -378,7 +394,7 @@ Item {
     if (!down) return
     if (k === Qt.Key_Escape || k === Qt.Key_Return || k === Qt.Key_Enter) {
       root.dismiss()
-    } else if (root.holdD && (k === Qt.Key_V || k === Qt.Key_N)) {
+    } else if (k === Qt.Key_V || k === Qt.Key_N) {
       var button = k === Qt.Key_N ? "right" : (event.modifiers & Qt.ControlModifier) ? "middle" : "left"
       root.pointerSend("click " + button)
       root.pointerFlash = button
