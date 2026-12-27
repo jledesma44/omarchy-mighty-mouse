@@ -27,6 +27,15 @@ Then close and reopen any apps that were already running, so they start sharing 
 
 `setup --yes` skips the questions; `setup --no-browser-flags` leaves browser flags alone.
 
+## Update
+
+```bash
+omarchy plugin update jledesma44.mighty-mouse
+omarchy restart shell
+```
+
+The restart matters: without it, the shell can keep running the old version. The bar disappears for a moment; your windows stay open.
+
 ## Use it
 
 | Shortcut | Mode |
