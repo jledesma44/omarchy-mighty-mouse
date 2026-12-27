@@ -480,7 +480,7 @@ Item {
     interval: 50
     repeat: true
     triggeredOnStart: true
-    running: root.opened && root.mode === "pointer" && root.holdD && root.holdC && root.pointerDirs
+    running: root.opened && root.mode === "pointer" && root.holdC && root.pointerDirs
     onTriggered: {
       var dx = (root.holdL ? 1 : 0) - (root.holdH ? 1 : 0)
       var dy = (root.holdJ ? 1 : 0) - (root.holdK ? 1 : 0)
@@ -883,8 +883,8 @@ Item {
               : root.searchHits.length === 1 ? strings.t("search.one").arg(root.query)
               : strings.t("search.many").arg(root.query).arg(root.matchIndex + 1).arg(root.searchHits.length))
             : root.mode === "pointer" ? (root.pointerFlash ? strings.t("pointer.clicked." + root.pointerFlash)
-              : !root.holdD ? strings.t("pointer.hint")
               : root.holdC ? strings.t("pointer.scrolling")
+              : !root.holdD ? strings.t("pointer.hint")
               : root.holdS ? strings.t("pointer.slow")
               : root.holdF ? strings.t("pointer.fast")
               : strings.t("pointer.moving"))

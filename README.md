@@ -81,8 +81,8 @@ Type part of a button's or link's name. `Tab` and `Shift` `Tab` move between mat
 | Add `F` | Faster |
 | `D` + `V` | Left-click (`Ctrl` for middle-click) |
 | `D` + `N` | Right-click |
-| `D` + `C` + `J`/`K` | Scroll down / up |
-| `D` + `C` + `H`/`L` | Scroll left / right |
+| Hold `C` + `J`/`K` | Scroll down / up |
+| Hold `C` + `H`/`L` | Scroll left / right |
 | `Esc`, `Enter` or `Super` `P` | Leave pointer mode |
 
 Pointer mode keeps the cursor visible while it's open, and closes itself if a menu or panel takes the keyboard.
@@ -128,6 +128,10 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
 
 ## Changelog
+
+### 1.0.5
+
+- Pointer mode now scrolls with `C` + `H` `J` `K` `L`, without holding `D`. Some keyboards can't register `D`, `C` and a direction key at the same time. Holding `D` as well still works.
 
 ### 1.0.4
 
