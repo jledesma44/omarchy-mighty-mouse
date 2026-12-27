@@ -9,7 +9,7 @@ Reads lines from stdin until EOF or "quit":
 While running, Hyprland's cursor:hide_on_key_press is switched off so the
 pointer stays visible, and put back on exit.
 """
-import json, os, re, signal, socket, subprocess, sys
+import json, os, re, signal, socket, struct, subprocess, sys, time
 
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hypr",
                       os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
@@ -33,34 +33,73 @@ def request(command):
         return ""
 
 
-def monitors():
-    try:
-        rects = []
-        for m in json.loads(request("j/monitors") or "[]"):
-            scale = float(m.get("scale") or 1) or 1
-            w, h = m["width"] / scale, m["height"] / scale
-            if m.get("transform", 0) % 2:
-                w, h = h, w
-            rects.append((m["x"], m["y"], w, h))
-        return rects
-    except (ValueError, KeyError, TypeError):
-        return []
+class VirtualPointer:
+    """zwlr_virtual_pointer_v1 client. Unlike Hyprland's cursor.move, its motion ends in a frame, which apps need to show hover."""
+    REGISTRY, SYNC, MANAGER, POINTER = 2, 3, 4, 5
+    INTERFACE = b"zwlr_virtual_pointer_manager_v1"
 
+    def __init__(self):
+        self.buffer = b""
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(2)
+        self.sock.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""),
+                                       os.environ.get("WAYLAND_DISPLAY") or "wayland-0"))
+        self.send(1, 1, struct.pack("=I", self.REGISTRY))
+        self.send(1, 0, struct.pack("=I", self.SYNC))
+        name = None
+        while True:
+            obj, opcode, body = self.event()
+            if obj == self.SYNC:
+                break
+            if obj == self.REGISTRY and opcode == 0:
+                size = struct.unpack_from("=I", body, 4)[0]
+                if body[8:8 + size - 1] == self.INTERFACE:
+                    name = struct.unpack_from("=I", body)[0]
+        if name is None:
+            raise OSError("compositor has no virtual pointer support")
+        size = len(self.INTERFACE) + 1
+        text = struct.pack("=I", size) + self.INTERFACE.ljust((size + 3) & ~3, b"\0")
+        self.send(self.REGISTRY, 0, struct.pack("=I", name) + text + struct.pack("=II", 1, self.MANAGER))
+        self.send(self.MANAGER, 0, struct.pack("=II", 0, self.POINTER))
+        self.sock.setblocking(False)
 
-def clamp(x, y, rects):
-    if not rects:
-        return x, y
-    best = None
-    for rx, ry, rw, rh in rects:
-        cx = min(max(x, rx), rx + rw - 1)
-        cy = min(max(y, ry), ry + rh - 1)
-        d = (cx - x) ** 2 + (cy - y) ** 2
-        if best is None or d < best[0]:
-            best = (d, cx, cy)
-    return best[1], best[2]
+    def send(self, obj, opcode, body=b""):
+        self.sock.sendall(struct.pack("=II", obj, (8 + len(body)) << 16 | opcode) + body)
+
+    def event(self):
+        while True:
+            if len(self.buffer) >= 8:
+                obj, word = struct.unpack_from("=II", self.buffer)
+                size = word >> 16
+                if size < 8:
+                    raise OSError("bad Wayland message")
+                if len(self.buffer) >= size:
+                    body, self.buffer = self.buffer[8:size], self.buffer[size:]
+                    if obj == 1 and word & 0xFFFF == 0:
+                        raise OSError("Wayland protocol error")
+                    return obj, word & 0xFFFF, body
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise OSError("compositor closed the connection")
+            self.buffer += chunk
+
+    def move(self, dx, dy):
+        try:
+            while True:
+                self.event()
+        except BlockingIOError:
+            pass
+        now = int(time.monotonic() * 1000) & 0xFFFFFFFF
+        self.send(self.POINTER, 0, struct.pack("=Iii", now, round(dx * 256), round(dy * 256)))
+        self.send(self.POINTER, 4)
 
 
 def main():
+    try:
+        mouse = VirtualPointer()
+    except OSError as error:
+        sys.exit(f"pointer: {error}")
+
     hide = False
     try:
         opt = json.loads(request("j/getoption cursor:hide_on_key_press") or "{}")
@@ -78,10 +117,6 @@ def main():
     if hide:
         request("eval hl.config({ cursor = { hide_on_key_press = false } })")
 
-    match = re.match(r"^\s*(-?\d+),\s*(-?\d+)\s*$", request("cursorpos"))
-    x, y = (float(match[1]), float(match[2])) if match else (0.0, 0.0)
-    rects = monitors()
-
     try:
         for line in sys.stdin:
             parts = line.split()
@@ -90,11 +125,7 @@ def main():
             if parts[0] == "quit":
                 break
             if parts[0] == "move" and len(parts) == 3 and all(NUMBER.match(p) for p in parts[1:]):
-                now = re.match(r"^\s*(-?\d+),\s*(-?\d+)\s*$", request("cursorpos"))
-                if now and (abs(int(now[1]) - round(x)) > 1 or abs(int(now[2]) - round(y)) > 1):
-                    x, y = float(now[1]), float(now[2])
-                x, y = clamp(x + float(parts[1]), y + float(parts[2]), rects)
-                request(f"dispatch hl.dsp.cursor.move({{ x = {round(x)}, y = {round(y)} }})")
+                mouse.move(float(parts[1]), float(parts[2]))
             elif parts[0] == "click" and len(parts) == 2 and parts[1] in ("left", "right", "middle"):
                 subprocess.run(["wlrctl", "pointer", "click", parts[1]], timeout=2, check=False)
             elif parts[0] == "scroll" and len(parts) == 3 and all(NUMBER.match(p) for p in parts[1:]):

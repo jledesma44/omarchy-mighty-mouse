@@ -127,6 +127,12 @@ omarchy plugin remove jledesma44.mighty-mouse
 
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
 
+## Changelog
+
+### 1.0.4
+
+- Fixed pointer mode not triggering hover states. Links and buttons now highlight and the cursor changes shape, as with a physical mouse. Pointer mode now sends real mouse motion instead of repositioning the cursor.
+
 ## License
 
 MIT
