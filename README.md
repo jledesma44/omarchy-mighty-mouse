@@ -30,7 +30,7 @@ Then close and reopen any apps that were already running, so they start sharing 
 ## Update
 
 ```bash
-omarchy plugin update jledesma44.mighty-mouse
+omarchy plugin update jledesma44.mighty-mouse --yes
 omarchy restart shell
 hyprctl reload
 ```
