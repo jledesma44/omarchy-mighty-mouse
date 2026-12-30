@@ -6,8 +6,10 @@ Reads lines from stdin until EOF or "quit":
   click BUTTON    left, right or middle
   press           hold the left button down
   release         let the left button go
-  copy            copy the selected text to the clipboard; answers with a
-                  JSON line, {"copied": "start of the text"} or {"copied": ""}
+  copy            copy the selected text to the clipboard and deselect it;
+                  answers with a JSON line, {"copied": "start of the text",
+                  "x": X, "y": Y}, with "" when nothing is selected. X and Y
+                  are where the selection ended
   scroll DY DX    scroll at the pointer
 
 While running, Hyprland's cursor:hide_on_key_press is switched off so the
@@ -18,6 +20,10 @@ import json, os, re, signal, socket, struct, subprocess, sys, time
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hypr",
                       os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
 BTN_LEFT = 0x110
+DESELECT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "deselect")
+# Terminals clear their selection on a click. Kitty opens a link under a quick
+# click, so hold it past its click interval.
+TERMINAL_CLICK = {"foot": 0.05, "footclient": 0.05, "com.mitchellh.ghostty": 0.05, "kitty": 0.6}
 NUMBER = re.compile(r"^-?\d{1,5}(\.\d{1,3})?$")
 
 
@@ -122,6 +128,42 @@ def copy_selection():
     return " ".join(got.stdout[:400].decode(errors="replace").split())[:40]
 
 
+def cursor():
+    try:
+        pos = json.loads(request("j/cursorpos"))
+        return int(pos["x"]), int(pos["y"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def window_at(point):
+    try:
+        clients = json.loads(request("j/clients"))
+        monitors = json.loads(request("j/monitors"))
+        shown = {m[k]["name"] for m in monitors for k in ("activeWorkspace", "specialWorkspace")}
+        hits = [c for c in clients if c["mapped"] and not c["hidden"] and c["workspace"]["name"] in shown
+                and all(c["at"][i] <= point[i] < c["at"][i] + c["size"][i] for i in (0, 1))]
+        return min(hits, key=lambda c: (not c["workspace"]["name"].startswith("special"), not c["floating"], c["focusHistoryID"]), default=None)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def deselect(mouse, point):
+    window = point and window_at(point)
+    if not window:
+        return
+    hold = TERMINAL_CLICK.get(window["class"])
+    if hold is None:
+        subprocess.Popen([DESELECT, window["address"]], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    here = window_at(cursor() or point)
+    if here and here["address"] == window["address"]:
+        mouse.hold(True)
+        time.sleep(hold)
+        mouse.hold(False)
+
+
 def main():
     try:
         mouse = VirtualPointer()
@@ -149,6 +191,7 @@ def main():
     if hide:
         request("eval hl.config({ cursor = { hide_on_key_press = false } })")
 
+    end = None
     try:
         for line in sys.stdin:
             parts = line.split()
@@ -162,16 +205,24 @@ def main():
                 subprocess.run(["wlrctl", "pointer", "click", parts[1]], timeout=2, check=False)
             elif parts[0] in ("press", "release"):
                 mouse.hold(parts[0] == "press")
+                if parts[0] == "release":
+                    end = cursor()
             elif parts[0] == "copy":
                 if mouse.held:
                     mouse.hold(False)
                     time.sleep(0.15)
+                    end = cursor()
                 try:
                     text = copy_selection()
                 except (OSError, subprocess.TimeoutExpired):
                     text = ""
-                print(json.dumps({"copied": text}), flush=True)
+                point = (end if text else None) or cursor()
+                x, y = point or (0, 0)
+                print(json.dumps({"copied": text, "x": x, "y": y}), flush=True)
+                if text:
+                    deselect(mouse, point)
             elif parts[0] == "scroll" and len(parts) == 3 and all(NUMBER.match(p) for p in parts[1:]):
+                end = None
                 subprocess.run(["wlrctl", "pointer", "scroll", parts[1], parts[2]], timeout=2, check=False)
     except (KeyboardInterrupt, subprocess.TimeoutExpired, OSError):
         pass

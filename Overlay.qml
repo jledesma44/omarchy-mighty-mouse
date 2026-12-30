@@ -51,6 +51,8 @@ Item {
   property bool holdL: false
   property string pointerFlash: ""
   property string copiedText: ""
+  property real copiedX: 0
+  property real copiedY: 0
   property bool pointerRestart: false
   property bool yieldFocus: false
   property string homeAddress: ""
@@ -431,8 +433,10 @@ Item {
     try { data = JSON.parse(line) } catch (e) { return }
     if (!data || typeof data.copied !== "string") return
     root.copiedText = data.copied.slice(0, 40)
+    root.copiedX = Number(data.x) || 0
+    root.copiedY = Number(data.y) || 0
     root.pointerFlash = root.copiedText ? "copied" : "nothing"
-    flashTimer.interval = 1500
+    flashTimer.interval = 2000
     flashTimer.restart()
   }
 
@@ -1001,6 +1005,35 @@ Item {
       }
 
       Rectangle {
+        id: copyCaption
+        readonly property real localX: root.copiedX - root.originX
+        readonly property real localY: root.copiedY - root.originY
+        readonly property real gap: Style.space(18)
+
+        visible: root.mode === "pointer" && (root.pointerFlash === "copied" || root.pointerFlash === "nothing")
+        x: Math.max(0, Math.min(panel.width - width, localX + Style.space(8)))
+        y: localY + gap + height <= panel.height ? localY + gap : localY - gap - height
+        width: copyText.implicitWidth + Style.space(20)
+        height: copyText.implicitHeight + Style.space(10)
+        radius: Style.cornerRadius
+        color: Commons.Color.menu.background
+        border.width: 1
+        border.color: Commons.Color.accent
+
+        Text {
+          id: copyText
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: root.pointerFlash === "nothing" ? strings.t("pointer.nothingToCopy")
+            : strings.t("pointer.copied").arg(root.copiedText)
+          color: Commons.Color.menu.text
+          font.family: Style.font.menuFamily
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+      }
+
+      Rectangle {
         visible: root.showLoading || root.status !== "" || root.mode !== "labels" || root.selected !== null
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -1022,9 +1055,7 @@ Item {
               : root.searchHits.length === 0 ? strings.t("search.none").arg(root.query)
               : root.searchHits.length === 1 ? strings.t("search.one").arg(root.query)
               : strings.t("search.many").arg(root.query).arg(root.matchIndex + 1).arg(root.searchHits.length))
-            : root.mode === "pointer" ? (root.pointerFlash === "copied" ? strings.t("pointer.copied").arg(root.copiedText)
-              : root.pointerFlash === "nothing" ? strings.t("pointer.nothingToCopy")
-              : root.pointerFlash ? strings.t("pointer.clicked." + root.pointerFlash)
+            : root.mode === "pointer" ? (root.pointerFlash && !copyCaption.visible ? strings.t("pointer.clicked." + root.pointerFlash)
               : root.holdC ? strings.t("pointer.scrolling")
               : root.dragging ? strings.t("pointer.selecting")
               : !root.holdD ? strings.t("pointer.hint")

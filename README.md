@@ -101,7 +101,7 @@ Type part of a button's or link's name. `Tab` and `Shift` `Tab` move between mat
 | Hold `C` + `H`/`L` | Scroll left / right |
 | `Esc`, `Enter` or `Super` `P` | Leave pointer mode |
 
-To copy text, move the pointer to where it starts, hold `V` and move to the end, then press `Y`. The bar at the bottom shows the start of what was copied.
+To copy text, move the pointer to where it starts, hold `V` and move to the end, then press `Y`. A caption beside the text shows the start of what was copied, and the text is deselected. Browsers and other apps need accessibility on for that; of the terminals, it works in kitty, foot and Ghostty.
 
 Pointer mode keeps the cursor visible while it's open, and closes itself if a menu or panel takes the keyboard.
 
@@ -146,6 +146,10 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The one exception is `Y` in pointer mode, which copies the text you have selected to the clipboard.
 
 ## Changelog
+
+### 1.5.0
+
+- Pointer mode deselects the text after `Y` copies it, and the "Copied" caption now appears beside the text instead of at the bottom of the screen.
 
 ### 1.4.0
 
