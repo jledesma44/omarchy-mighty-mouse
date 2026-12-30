@@ -42,11 +42,14 @@ Item {
   property bool holdS: false
   property bool holdF: false
   property bool holdC: false
+  property bool holdV: false
+  property bool dragging: false
   property bool holdH: false
   property bool holdJ: false
   property bool holdK: false
   property bool holdL: false
   property string pointerFlash: ""
+  property string copiedText: ""
   property bool pointerRestart: false
 
   readonly property string helperPath: Qt.resolvedUrl("bin/scan").toString().replace(/^file:\/\//, "")
@@ -365,10 +368,29 @@ Item {
     root.holdS = false
     root.holdF = false
     root.holdC = false
+    root.releaseButton()
     root.holdH = false
     root.holdJ = false
     root.holdK = false
     root.holdL = false
+  }
+
+  function releaseButton() {
+    dragDelay.stop()
+    root.dragging = false
+    if (!root.holdV) return
+    root.holdV = false
+    root.pointerSend("release")
+  }
+
+  function copied(line) {
+    var data
+    try { data = JSON.parse(line) } catch (e) { return }
+    if (!data || typeof data.copied !== "string") return
+    root.copiedText = data.copied.slice(0, 40)
+    root.pointerFlash = root.copiedText ? "copied" : "nothing"
+    flashTimer.interval = 1500
+    flashTimer.restart()
   }
 
   function startPointer() {
@@ -391,15 +413,36 @@ Item {
     else if (k === Qt.Key_J) root.holdJ = down
     else if (k === Qt.Key_K) root.holdK = down
     else if (k === Qt.Key_L) root.holdL = down
-    if (!down) return
+    if (!down) {
+      if (k === Qt.Key_V && root.holdV) {
+        if (!root.dragging) root.flashClick("left")
+        root.releaseButton()
+      }
+      return
+    }
     if (k === Qt.Key_Escape || k === Qt.Key_Return || k === Qt.Key_Enter) {
       root.dismiss()
+    } else if (k === Qt.Key_Y) {
+      root.releaseButton()
+      root.pointerSend("copy")
+    } else if (k === Qt.Key_V && !(event.modifiers & Qt.ControlModifier)) {
+      if (root.holdV) return
+      root.pointerFlash = ""
+      root.holdV = true
+      root.pointerSend("press")
+      dragDelay.restart()
     } else if (k === Qt.Key_V || k === Qt.Key_N) {
-      var button = k === Qt.Key_N ? "right" : (event.modifiers & Qt.ControlModifier) ? "middle" : "left"
+      root.releaseButton()
+      var button = k === Qt.Key_N ? "right" : "middle"
       root.pointerSend("click " + button)
-      root.pointerFlash = button
-      flashTimer.restart()
+      root.flashClick(button)
     }
+  }
+
+  function flashClick(button) {
+    root.pointerFlash = button
+    flashTimer.interval = 700
+    flashTimer.restart()
   }
 
   function scrollKey(event) {
@@ -480,12 +523,13 @@ Item {
     interval: 16
     repeat: true
     triggeredOnStart: true
-    running: root.opened && root.mode === "pointer" && root.holdD && !root.holdC && root.pointerDirs
+    running: root.opened && root.mode === "pointer" && !root.holdC && root.pointerDirs
+      && (root.holdV ? root.dragging : root.holdD)
     onTriggered: {
       var dx = (root.holdL ? 1 : 0) - (root.holdH ? 1 : 0)
       var dy = (root.holdJ ? 1 : 0) - (root.holdK ? 1 : 0)
       if (dx === 0 && dy === 0) return
-      var speed = root.holdS ? 1.5 : root.holdF ? 24 : 7
+      var speed = root.holdS ? 1.5 : root.holdF ? 24 : root.dragging ? 4 : 7
       if (dx !== 0 && dy !== 0) speed *= 0.7071
       root.pointerSend("move " + (dx * speed).toFixed(2) + " " + (dy * speed).toFixed(2))
     }
@@ -507,6 +551,12 @@ Item {
   }
 
   Timer {
+    id: dragDelay
+    interval: 200
+    onTriggered: root.dragging = root.holdV
+  }
+
+  Timer {
     id: focusLostTimer
     interval: 150
     onTriggered: {
@@ -523,6 +573,9 @@ Item {
   Process {
     id: pointer
     command: [root.pointerPath]
+    stdout: SplitParser {
+      onRead: function(line) { root.copied(line) }
+    }
     onExited: {
       if (!root.pointerRestart) return
       root.pointerRestart = false
@@ -898,8 +951,11 @@ Item {
               : root.searchHits.length === 0 ? strings.t("search.none").arg(root.query)
               : root.searchHits.length === 1 ? strings.t("search.one").arg(root.query)
               : strings.t("search.many").arg(root.query).arg(root.matchIndex + 1).arg(root.searchHits.length))
-            : root.mode === "pointer" ? (root.pointerFlash ? strings.t("pointer.clicked." + root.pointerFlash)
+            : root.mode === "pointer" ? (root.pointerFlash === "copied" ? strings.t("pointer.copied").arg(root.copiedText)
+              : root.pointerFlash === "nothing" ? strings.t("pointer.nothingToCopy")
+              : root.pointerFlash ? strings.t("pointer.clicked." + root.pointerFlash)
               : root.holdC ? strings.t("pointer.scrolling")
+              : root.dragging ? strings.t("pointer.selecting")
               : !root.holdD ? strings.t("pointer.hint")
               : root.holdS ? strings.t("pointer.slow")
               : root.holdF ? strings.t("pointer.fast")

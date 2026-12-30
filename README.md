@@ -15,7 +15,7 @@ omarchy plugin add https://github.com/jledesma44/omarchy-mighty-mouse.git --enab
 
 Run `setup` in a terminal: it may ask for your password to install packages. It:
 
-1. Installs `python-gobject`, `at-spi2-core` and `jq` if they're missing, and `wlrctl` from the AUR (used to click and scroll).
+1. Installs `python-gobject`, `at-spi2-core`, `jq` and `wl-clipboard` if they're missing, and `wlrctl` from the AUR (used to click and scroll).
 2. Adds one line to `~/.config/hypr/bindings.lua` that loads the plugin's keybinds. The line skips loading if the plugin folder is gone, so removing the plugin can't break Hyprland. A backup of the file goes to `~/.local/state/mighty-mouse/`.
 3. Turns on accessibility (AT-SPI), which is how apps tell Mighty Mouse where their buttons are.
 4. Asks whether to add `--force-renderer-accessibility` to the flags files of Chrome, Chromium and Brave, so labels work inside web pages.
@@ -93,9 +93,13 @@ Type part of a button's or link's name. `Tab` and `Shift` `Tab` move between mat
 | Add `F` | Faster |
 | `V` | Left-click (`Ctrl` for middle-click) |
 | `N` | Right-click |
+| Hold `V` + `H` `J` `K` `L` | Select text (add `S` for slower, `F` for faster) |
+| `Y` | Copy the selected text to the clipboard |
 | Hold `C` + `J`/`K` | Scroll down / up |
 | Hold `C` + `H`/`L` | Scroll left / right |
 | `Esc`, `Enter` or `Super` `P` | Leave pointer mode |
+
+To copy text, move the pointer to where it starts, hold `V` and move to the end, then press `Y`. The bar at the bottom shows the start of what was copied.
 
 Pointer mode keeps the cursor visible while it's open, and closes itself if a menu or panel takes the keyboard.
 
@@ -137,9 +141,13 @@ omarchy plugin remove jledesma44.mighty-mouse
 
 ## What it runs
 
-Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
+Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The one exception is `Y` in pointer mode, which copies the text you have selected to the clipboard.
 
 ## Changelog
+
+### 1.3.0
+
+- Pointer mode can select and copy text: hold `V` and use `H` `J` `K` `L` to select, then press `Y` to copy it to the clipboard. The left button now stays down for as long as you hold `V`, so dragging works too.
 
 ### 1.2.0
 

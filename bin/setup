@@ -46,7 +46,7 @@ command -v hyprctl >/dev/null || { echo "setup: Hyprland is required" >&2; exit 
 }
 
 step "Installing dependencies"
-omarchy pkg add python-gobject at-spi2-core jq
+omarchy pkg add python-gobject at-spi2-core jq wl-clipboard
 if ! omarchy pkg aur add wlrctl; then
   warn "Could not install wlrctl from the AUR. Labels and search still work; grid, scroll and pointer mode need it to click and scroll."
 fi

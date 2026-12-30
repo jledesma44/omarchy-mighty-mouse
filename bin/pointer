@@ -4,6 +4,10 @@
 Reads lines from stdin until EOF or "quit":
   move DX DY      relative move in logical pixels (fractions accumulate)
   click BUTTON    left, right or middle
+  press           hold the left button down
+  release         let the left button go
+  copy            copy the selected text to the clipboard; answers with a
+                  JSON line, {"copied": "start of the text"} or {"copied": ""}
   scroll DY DX    scroll at the pointer
 
 While running, Hyprland's cursor:hide_on_key_press is switched off so the
@@ -13,6 +17,7 @@ import json, os, re, signal, socket, struct, subprocess, sys, time
 
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hypr",
                       os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
+BTN_LEFT = 0x110
 NUMBER = re.compile(r"^-?\d{1,5}(\.\d{1,3})?$")
 
 
@@ -62,6 +67,7 @@ class VirtualPointer:
         self.send(self.REGISTRY, 0, struct.pack("=I", name) + text + struct.pack("=II", 1, self.MANAGER))
         self.send(self.MANAGER, 0, struct.pack("=II", 0, self.POINTER))
         self.sock.setblocking(False)
+        self.held = False
 
     def send(self, obj, opcode, body=b""):
         self.sock.sendall(struct.pack("=II", obj, (8 + len(body)) << 16 | opcode) + body)
@@ -83,15 +89,37 @@ class VirtualPointer:
                 raise OSError("compositor closed the connection")
             self.buffer += chunk
 
-    def move(self, dx, dy):
+    def input(self, opcode, fmt, *args):
         try:
             while True:
                 self.event()
         except BlockingIOError:
             pass
         now = int(time.monotonic() * 1000) & 0xFFFFFFFF
-        self.send(self.POINTER, 0, struct.pack("=Iii", now, round(dx * 256), round(dy * 256)))
+        self.send(self.POINTER, opcode, struct.pack("=I" + fmt, now, *args))
         self.send(self.POINTER, 4)
+
+    def move(self, dx, dy):
+        self.input(0, "ii", round(dx * 256), round(dy * 256))
+
+    def hold(self, down):
+        if self.held != down:
+            self.held = down
+            self.input(2, "II", BTN_LEFT, int(down))
+
+
+def copy_selection():
+    """Uses the primary selection, so no key press reaches the app: Ctrl+C would interrupt a terminal."""
+    got = subprocess.run(["wl-paste", "--primary", "--no-newline", "--type", "text"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         timeout=2, check=False)
+    if got.returncode != 0 or not got.stdout.strip():
+        return ""
+    done = subprocess.run(["wl-copy", "--type", "text/plain"], input=got.stdout, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=2, check=False)
+    if done.returncode != 0:
+        return ""
+    return " ".join(got.stdout[:400].decode(errors="replace").split())[:40]
 
 
 def main():
@@ -108,6 +136,10 @@ def main():
         pass
 
     def restore(*_):
+        try:
+            mouse.hold(False)
+        except OSError:
+            pass
         if hide:
             request("eval hl.config({ cursor = { hide_on_key_press = true } })")
         sys.exit(0)
@@ -128,6 +160,17 @@ def main():
                 mouse.move(float(parts[1]), float(parts[2]))
             elif parts[0] == "click" and len(parts) == 2 and parts[1] in ("left", "right", "middle"):
                 subprocess.run(["wlrctl", "pointer", "click", parts[1]], timeout=2, check=False)
+            elif parts[0] in ("press", "release"):
+                mouse.hold(parts[0] == "press")
+            elif parts[0] == "copy":
+                if mouse.held:
+                    mouse.hold(False)
+                    time.sleep(0.15)
+                try:
+                    text = copy_selection()
+                except (OSError, subprocess.TimeoutExpired):
+                    text = ""
+                print(json.dumps({"copied": text}), flush=True)
             elif parts[0] == "scroll" and len(parts) == 3 and all(NUMBER.match(p) for p in parts[1:]):
                 subprocess.run(["wlrctl", "pointer", "scroll", parts[1], parts[2]], timeout=2, check=False)
     except (KeyboardInterrupt, subprocess.TimeoutExpired, OSError):
