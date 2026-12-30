@@ -42,7 +42,7 @@
   "tab.scrolling": "Scrolling",
   "scrolling.keybind": "Scroll Keybind",
   "scrolling.keybindHint": "Outlines every scrollable area in the focused window. Press Enter, then the new shortcut",
-  "scrolling.speed": "Scroll speed",
+  "scrolling.speed": "Scroll Speed",
   "scrolling.speedHint": "How far each j or k moves. Press Enter to change",
   "scrolling.speed.slow": "Slow",
   "scrolling.speed.normal": "Normal",

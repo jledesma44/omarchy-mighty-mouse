@@ -147,6 +147,10 @@ Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own
 
 ## Changelog
 
+### 1.6.2
+
+- Settings: **Scroll Speed** is now capitalized like the shortcut names.
+
 ### 1.6.1
 
 - Settings: the shortcut names are now capitalized the same way on every tab.
