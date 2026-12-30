@@ -65,7 +65,7 @@ You can change every shortcut in the settings panel.
 
 If an app shares nothing (a terminal, a game), the grid opens straight away.
 
-With **Click automatically** turned off (settings, Clicking tab), typing a label only selects the item; `Space` or `Enter` clicks it and `Ctrl` `Enter` opens it in a new tab.
+With **Click automatically** switched to **Focus Only** (settings, Clicking tab), typing a label only selects the item; `Space` or `Enter` clicks it, and `Ctrl` with either opens it in a new tab.
 
 ### Scroll mode
 
@@ -103,8 +103,8 @@ Pointer mode keeps the cursor visible while it's open, and closes itself if a me
 
 Click the mouse icon on the bar (right-click it to show labels). Use `H`/`L` to change tab, `J`/`K` to pick a row, and `Space` or `Enter` to change it.
 
-- **General:** turn the keybinds on or off, accessibility, and the main shortcut.
-- **Clicking:** click automatically, or select first and confirm with `Space`/`Enter`.
+- **General:** launch at login, and accessibility.
+- **Clicking:** the clicking shortcut, and whether typing a label clicks it right away or only selects it (Focus Only).
 - **Scrolling:** the scroll shortcut and scroll speed.
 - **Search** and **Pointer:** their shortcuts.
 
@@ -140,6 +140,11 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only.
 
 ## Changelog
+
+### 1.2.0
+
+- Settings: the main shortcut moved from the General tab to the Clicking tab, as **Clicking Keybind**.
+- Settings: **Launch at login** and **Accessibility** show ON or OFF beside their names, and **Click automatically** reads **Focus Only** when it's switched off. Their descriptions are clearer.
 
 ### 1.1.0
 

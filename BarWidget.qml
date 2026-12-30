@@ -33,7 +33,7 @@ Panel {
 
   readonly property string settingsPath: Qt.resolvedUrl("bin/settings").toString().replace(/^file:\/\//, "")
   readonly property var tabs: ["general", "clicking", "scrolling", "search", "pointer"]
-  readonly property int rowCount: tab === "general" ? 3 : tab === "scrolling" ? 2 : 1
+  readonly property int rowCount: tab === "search" || tab === "pointer" ? 1 : 2
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -92,7 +92,8 @@ Panel {
   function activate(row) {
     root.cursorRow = row
     if (root.tab === "clicking") {
-      if (row === 0) root.runSettings(["set", "click_mode", root.clickAuto ? "focus" : "auto"])
+      if (row === 0) root.startRecording("keybind")
+      else if (row === 1) root.runSettings(["set", "click_mode", root.clickAuto ? "focus" : "auto"])
       return
     }
     if (root.tab === "search") {
@@ -113,7 +114,6 @@ Panel {
     }
     if (row === 0) root.runSettings(["set", "launch_at_login", root.launchAtLogin ? "false" : "true"])
     else if (row === 1) root.runSettings(["set", "accessibility", root.accessibilityLive ? "false" : "true"])
-    else if (row === 2) root.startRecording("keybind")
   }
 
   function startRecording(field) {
@@ -286,13 +286,23 @@ Panel {
           width: parent.width
           spacing: Style.space(8)
 
+          KeyRow {
+            width: parent.width
+            tabName: "clicking"
+            rowIndex: 0
+            field: "keybind"
+            title: strings.t("clicking.keybind")
+            hint: strings.t("clicking.keybindHint")
+            cap: KeyNames.pretty(root.keybind)
+          }
+
           Toggle {
             width: parent.width
-            label: strings.t("clicking.auto")
+            label: root.clickAuto ? strings.t("clicking.auto") : strings.t("clicking.focusOnly")
             description: root.clickAuto ? strings.t("clicking.autoOn") : strings.t("clicking.autoOff")
             checked: root.clickAuto
-            hasCursor: root.cursorActive && root.tab === "clicking" && root.cursorRow === 0
-            onClicked: root.activate(0)
+            hasCursor: root.cursorActive && root.tab === "clicking" && root.cursorRow === 1
+            onClicked: root.activate(1)
           }
         }
 
@@ -360,8 +370,8 @@ Panel {
 
           Toggle {
             width: parent.width
-            label: strings.t("general.launch")
-            description: strings.t("general.launchHint").arg(KeyNames.pretty(root.keybind))
+            label: root.launchAtLogin ? strings.t("general.launchOn") : strings.t("general.launchOff")
+            description: strings.t("general.launchHint")
             checked: root.launchAtLogin
             hasCursor: root.cursorActive && root.tab === "general" && root.cursorRow === 0
             onClicked: root.activate(0)
@@ -369,21 +379,11 @@ Panel {
 
           Toggle {
             width: parent.width
-            label: strings.t("general.accessibility")
-            description: root.accessibilityLive ? strings.t("general.accessibilityOn") : strings.t("general.accessibilityOff")
+            label: root.accessibilityLive ? strings.t("general.accessibilityOn") : strings.t("general.accessibilityOff")
+            description: strings.t("general.accessibilityHint")
             checked: root.accessibilityLive
             hasCursor: root.cursorActive && root.tab === "general" && root.cursorRow === 1
             onClicked: root.activate(1)
-          }
-
-          KeyRow {
-            width: parent.width
-            tabName: "general"
-            rowIndex: 2
-            field: "keybind"
-            title: strings.t("general.keybind")
-            hint: strings.t("general.keybindHint")
-            cap: KeyNames.pretty(root.keybind)
           }
         }
       }
