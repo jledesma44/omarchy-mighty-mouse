@@ -281,6 +281,18 @@ Panel {
           }
         }
 
+        Text {
+          textFormat: Text.PlainText
+          text: strings.t("heading." + root.tab)
+          color: root.bar ? root.bar.foreground : Commons.Color.foreground
+          font.family: root.bar ? root.bar.fontFamily : Style.font.family
+          font.pixelSize: Style.font.title
+          font.bold: true
+          width: parent.width
+          topPadding: Style.space(4)
+          elide: Text.ElideRight
+        }
+
         Column {
           visible: root.tab === "clicking"
           width: parent.width
