@@ -32,7 +32,7 @@
   "clicking.keybind": "Clicking Keybind",
   "clicking.keybindHint": "Press Enter or click to record a new shortcut",
   "clicking.focusOnly": "Focus Only",
-  "clicking.auto": "Click automatically",
+  "clicking.auto": "Click Automatically",
   "clicking.autoOn": "Typing a label clicks it right away",
   "clicking.autoOff": "Typing a label selects it, and pressing Space or Enter clicks it. This lets you open a link in a new tab in a browser: select the label first, then press Ctrl + Space or Enter",
   "hint.subFocus": "Q–C picks part of the cell, then Space or Enter clicks. Shift right-clicks, Ctrl opens in a new tab",
