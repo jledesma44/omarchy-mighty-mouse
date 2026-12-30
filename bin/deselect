@@ -2,6 +2,7 @@
 """Clear the text selection in a window through AT-SPI, without clicking.
 
   deselect 0xADDRESS
+  deselect --check 0xADDRESS    exit 0 if text is selected, and leave it so
 """
 import os, re, sys
 from importlib.machinery import SourceFileLoader
@@ -19,34 +20,42 @@ Atspi = scan.Atspi
 SECONDS = 0.8
 
 
-def clear(node):
+def clear(node, check):
     text = node.get_text_iface()
-    if text:
-        for i in reversed(range(Atspi.Text.get_n_selections(text))):
+    count = Atspi.Text.get_n_selections(text) if text else 0
+    for i in reversed(range(count)):
+        if check:
+            chosen = Atspi.Text.get_selection(text, i)
+            if chosen.end_offset != chosen.start_offset:
+                sys.exit(0)
+        else:
             Atspi.Text.remove_selection(text, i)
 
 
 def main():
-    if len(sys.argv) != 2 or not re.match(r"^0x[0-9a-f]+$", sys.argv[1]):
-        sys.exit("usage: deselect 0xADDRESS")
+    check = sys.argv[1:2] == ["--check"]
+    args = sys.argv[2:] if check else sys.argv[1:]
+    if len(args) != 1 or not re.match(r"^0x[0-9a-f]+$", args[0]):
+        sys.exit("usage: deselect [--check] 0xADDRESS")
     signal.alarm(4)
-    window = scan.target_window(sys.argv[1])
+    window = scan.target_window(args[0])
     app = window and scan.find_app(window["pid"])
     frame = app and scan.find_frame(app, window)
     if not frame:
-        return
+        sys.exit(1 if check else 0)
     end = time.monotonic() + SECONDS
     queue = deque([frame])
     while queue and time.monotonic() < end:
         node = queue.popleft()
         try:
-            clear(node)
+            clear(node, check)
             for i in range(min(node.get_child_count(), 200)):
                 child = node.get_child_at_index(i)
                 if child and scan.is_showing(child):
                     queue.append(child)
         except Exception:
             continue
+    sys.exit(1 if check else 0)
 
 
 if __name__ == "__main__":

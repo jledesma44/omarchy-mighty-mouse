@@ -15,7 +15,7 @@ Reads lines from stdin until EOF or "quit":
 While running, Hyprland's cursor:hide_on_key_press is switched off so the
 pointer stays visible, and put back on exit.
 """
-import json, os, re, signal, socket, struct, subprocess, sys, time
+import json, os, re, select, signal, socket, struct, subprocess, sys, time
 
 SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hypr",
                       os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket.sock")
@@ -114,18 +114,62 @@ class VirtualPointer:
             self.input(2, "II", BTN_LEFT, int(down))
 
 
+def paste(*args):
+    got = subprocess.run(["wl-paste", "--no-newline", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, timeout=2, check=False)
+    return got.stdout if got.returncode == 0 else b""
+
+
+def summary(text):
+    return " ".join(text[:400].decode(errors="replace").split())[:40]
+
+
+def is_terminal(window):
+    return window["class"] in TERMINAL_CLICK or any(t.rstrip("*") == "terminal" for t in window.get("tags") or [])
+
+
+def copy_with_keys(window):
+    """Sends Ctrl+C to one window, and reports only what that puts on the clipboard."""
+    watch = subprocess.Popen(["wl-paste", "--watch", "echo"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        if select.select([watch.stdout], [], [], 0.5)[0]:
+            os.read(watch.stdout.fileno(), 4096)
+        for state in ("down", "up"):
+            request('dispatch hl.dsp.send_key_state({ mods = "CTRL", key = "C", state = "%s", window = "address:%s" })'
+                    % (state, window["address"]))
+            time.sleep(0.05)
+        if not select.select([watch.stdout], [], [], 1)[0]:
+            return ""
+    finally:
+        watch.terminate()
+        watch.wait()
+    return summary(paste("--type", "text/plain;charset=utf-8") or paste("--type", "text"))
+
+
+def copy_text(window):
+    """LibreOffice shares only the first characters of a selection as the primary selection, so it's sent Ctrl+C."""
+    office = window and window["class"].lower().startswith(("libreoffice", "soffice"))
+    text = "" if office else copy_selection()
+    if text or not window or is_terminal(window):
+        return text
+    if not office and subprocess.run([DESELECT, "--check", window["address"]], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     timeout=5, check=False).returncode != 0:
+        return ""
+    return copy_with_keys(window)
+
+
 def copy_selection():
     """Uses the primary selection, so no key press reaches the app: Ctrl+C would interrupt a terminal."""
-    got = subprocess.run(["wl-paste", "--primary", "--no-newline", "--type", "text"],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         timeout=2, check=False)
-    if got.returncode != 0 or not got.stdout.strip():
+    text = paste("--primary", "--type", "text")
+    if not text.strip():
         return ""
-    done = subprocess.run(["wl-copy", "--type", "text/plain"], input=got.stdout, stdout=subprocess.DEVNULL,
+    done = subprocess.run(["wl-copy", "--type", "text/plain"], input=text, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, timeout=2, check=False)
     if done.returncode != 0:
         return ""
-    return " ".join(got.stdout[:400].decode(errors="replace").split())[:40]
+    return summary(text)
 
 
 def cursor():
@@ -137,6 +181,8 @@ def cursor():
 
 
 def window_at(point):
+    if not point:
+        return None
     try:
         clients = json.loads(request("j/clients"))
         monitors = json.loads(request("j/monitors"))
@@ -149,7 +195,7 @@ def window_at(point):
 
 
 def deselect(mouse, point):
-    window = point and window_at(point)
+    window = window_at(point)
     if not window:
         return
     hold = TERMINAL_CLICK.get(window["class"])
@@ -192,6 +238,7 @@ def main():
         request("eval hl.config({ cursor = { hide_on_key_press = false } })")
 
     end = None
+    fresh = False
     try:
         for line in sys.stdin:
             parts = line.split()
@@ -200,11 +247,17 @@ def main():
             if parts[0] == "quit":
                 break
             if parts[0] == "move" and len(parts) == 3 and all(NUMBER.match(p) for p in parts[1:]):
+                if mouse.held and fresh:
+                    # Drop the last selection, so an app that doesn't share its own can't leave old text to copy.
+                    fresh = False
+                    subprocess.run(["wl-copy", "--primary", "--clear"], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
                 mouse.move(float(parts[1]), float(parts[2]))
             elif parts[0] == "click" and len(parts) == 2 and parts[1] in ("left", "right", "middle"):
                 subprocess.run(["wlrctl", "pointer", "click", parts[1]], timeout=2, check=False)
             elif parts[0] in ("press", "release"):
                 mouse.hold(parts[0] == "press")
+                fresh = parts[0] == "press"
                 if parts[0] == "release":
                     end = cursor()
             elif parts[0] == "copy":
@@ -213,7 +266,7 @@ def main():
                     time.sleep(0.15)
                     end = cursor()
                 try:
-                    text = copy_selection()
+                    text = copy_text(window_at(end or cursor()))
                 except (OSError, subprocess.TimeoutExpired):
                     text = ""
                 point = (end if text else None) or cursor()

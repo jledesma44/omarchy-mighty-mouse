@@ -147,6 +147,10 @@ Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own
 
 ## Changelog
 
+### 1.5.1
+
+- Fixed `Y` saying "No text is selected" in LibreOffice. Editors that don't share their selection are now asked to copy it themselves, which needs accessibility on for editors other than LibreOffice.
+
 ### 1.5.0
 
 - Pointer mode deselects the text after `Y` copies it, and the "Copied" caption now appears beside the text instead of at the bottom of the screen.
