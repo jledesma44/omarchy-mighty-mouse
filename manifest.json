@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "jledesma44.mighty-mouse",
   "name": "Mighty Mouse",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "jledesma44",
   "license": "MIT",
   "description": "Use your mouse from the keyboard: labels on clickable items, a click grid, scroll sections, search, and a keyboard-driven pointer",

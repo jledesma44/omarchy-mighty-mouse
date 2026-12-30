@@ -48,6 +48,8 @@ The last two matter: without them, the shell and the shortcuts can keep running 
 
 Press another mode's shortcut to switch straight to it, or the same one again to close. `Esc` closes from any mode.
 
+Switching to another app or workspace, or opening a new app, closes the mode too, so it never carries over. Pointing at or clicking another window in pointer mode keeps it open.
+
 You can change every shortcut in the settings panel.
 
 ### Labels and grid
@@ -144,6 +146,10 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The one exception is `Y` in pointer mode, which copies the text you have selected to the clipboard.
 
 ## Changelog
+
+### 1.4.0
+
+- Every mode now closes by itself when you switch to another app or workspace, or open a new app. Shortcuts such as `Super` + arrow keys now move between windows while a mode is open.
 
 ### 1.3.0
 

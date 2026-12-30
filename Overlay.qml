@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
@@ -51,6 +52,9 @@ Item {
   property string pointerFlash: ""
   property string copiedText: ""
   property bool pointerRestart: false
+  property bool yieldFocus: false
+  property string homeAddress: ""
+  property string homeClass: ""
 
   readonly property string helperPath: Qt.resolvedUrl("bin/scan").toString().replace(/^file:\/\//, "")
   readonly property string clickPath: Qt.resolvedUrl("bin/click").toString().replace(/^file:\/\//, "")
@@ -122,6 +126,10 @@ Item {
     settingsFile.reload()
     root.releaseHolds()
     root.pointerFlash = ""
+    yieldTimer.stop()
+    root.yieldFocus = false
+    root.homeAddress = Hyprland.activeToplevel ? root.bareAddress(Hyprland.activeToplevel.address) : ""
+    root.homeClass = ToplevelManager.activeToplevel ? String(ToplevelManager.activeToplevel.appId) : ""
     root.opened = true
     if (root.mode === "pointer") {
       root.loaded = true
@@ -150,8 +158,8 @@ Item {
     helper.running = true
   }
 
-  function leaveMode() {
-    if (root.opened && root.mode === "scroll") Quickshell.execDetached([root.scrollPath, "restore"])
+  function leaveMode(keepPointer) {
+    if (root.opened && root.mode === "scroll" && !keepPointer) Quickshell.execDetached([root.scrollPath, "restore"])
     root.releaseHolds()
     if (pointer.running && pointer.stdinEnabled) {
       pointer.write("quit\n")
@@ -165,6 +173,41 @@ Item {
   function close() {
     root.leaveMode()
     root.opened = false
+  }
+
+  function bareAddress(address) {
+    return String(address || "").replace(/^0x/, "")
+  }
+
+  function isSwitchKey(key) {
+    return [Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R, Qt.Key_Alt].indexOf(key) >= 0
+  }
+
+  function focusMoved(event) {
+    if (!root.opened || !event) return
+    var name = String(event.name)
+    var data = String(event.data || "")
+    if (name === "activewindowv2") {
+      var address = root.bareAddress(data)
+      if (address && address !== root.homeAddress) root.switchedAway()
+    } else if (name === "openwindow") {
+      var parts = data.split(",")
+      var here = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.name : ""
+      if (parts[1] !== here || parts[2] === root.homeClass) return
+      root.switchedAway()
+      newWindowTimer.address = root.bareAddress(parts[0])
+      if (/^[0-9a-f]+$/.test(newWindowTimer.address)) newWindowTimer.restart()
+    } else if (name === "workspacev2" || name === "focusedmonv2") {
+      root.switchedAway()
+    } else if (name === "activespecialv2" && data.charAt(0) !== ",") {
+      root.switchedAway()
+    }
+  }
+
+  function switchedAway() {
+    root.leaveMode(true)
+    root.opened = false
+    root.dismiss()
   }
 
   function dismiss() {
@@ -560,8 +603,24 @@ Item {
     id: focusLostTimer
     interval: 150
     onTriggered: {
-      if (root.opened && root.mode === "pointer" && !keyCatcher.activeFocus) root.dismiss()
+      if (root.opened && root.mode === "pointer" && !root.yieldFocus && !keyCatcher.activeFocus) root.dismiss()
     }
+  }
+
+  Timer {
+    id: yieldTimer
+    interval: 1000
+    onTriggered: {
+      root.yieldFocus = false
+      if (root.opened) focusLostTimer.restart()
+    }
+  }
+
+  Timer {
+    id: newWindowTimer
+    property string address: ""
+    interval: 80
+    onTriggered: Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ window = \"address:0x" + address + "\" })"])
   }
 
   Timer {
@@ -613,9 +672,15 @@ Item {
     onTriggered: helper.running = false
   }
 
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) { root.focusMoved(event) }
+  }
+
   OverlayWindow {
     id: panel
     shown: root.opened
+    shownKeyboardFocus: root.yieldFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     WlrLayershell.namespace: "jledesma44-mighty-mouse"
     mask: root.mode === "scroll" || root.mode === "pointer" ? passThrough : null
 
@@ -638,6 +703,12 @@ Item {
         var shift = (event.modifiers & Qt.ShiftModifier) !== 0
         var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
         var button = ctrl ? "middle" : shift ? "right" : "left"
+        if (root.isSwitchKey(event.key)) {
+          root.yieldFocus = true
+          yieldTimer.restart()
+          event.accepted = true
+          return
+        }
         if (root.mode === "pointer") {
           root.pointerKey(event, true)
           event.accepted = true
