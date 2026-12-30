@@ -55,6 +55,7 @@ Item {
   property real copiedY: 0
   property bool pointerRestart: false
   property bool yieldFocus: false
+  property bool captionOnly: false
   property string homeAddress: ""
   property string homeClass: ""
 
@@ -103,6 +104,8 @@ Item {
       }
       root.leaveMode()
     }
+    flashTimer.stop()
+    root.captionOnly = false
     root.typed = ""
     root.pressed = false
     root.items = []
@@ -173,6 +176,7 @@ Item {
   }
 
   function close() {
+    root.captionOnly = false
     root.leaveMode()
     root.opened = false
   }
@@ -224,7 +228,28 @@ Item {
     if (!keepOpen) helper.stdinEnabled = false
   }
 
+  function linkCopied(line) {
+    var data
+    try { data = JSON.parse(line) } catch (e) { return }
+    if (!data || typeof data.link !== "string" || root.mode !== "labels" || !root.selected || !root.opened) return
+    root.copiedText = data.link.length > 60 ? data.link.slice(0, 59) + "…" : data.link
+    root.copiedX = root.selected.x
+    root.copiedY = root.selected.y + root.selected.h
+    root.pointerFlash = data.link ? "copied" : "noLink"
+    flashTimer.interval = 2000
+    flashTimer.restart()
+    if (!data.link) return
+    root.leaveMode()
+    root.items = []
+    root.captionOnly = true
+    root.opened = false
+  }
+
   function received(line) {
+    if (line.indexOf("{\"link\":") === 0) {
+      root.linkCopied(line)
+      return
+    }
     if (root.loaded || root.restarting) return
     root.loaded = true
     loadingDelay.stop()
@@ -257,7 +282,7 @@ Item {
       }
       return
     }
-    var result = Labels.parse(line)
+    var result = Labels.parse(line, root.clickMode === "focus" ? "y" : "")
     root.items = result.items || []
     root.win = result.window
     if (root.mode === "search") {
@@ -303,7 +328,12 @@ Item {
     if (!root.loaded) return
     var list = root.mode === "grid" ? root.cells : root.items
     if (list.length === 0) return
+    if (root.selected && ch === "y" && button === "left") {
+      root.send("link " + root.selected.index, true)
+      return
+    }
     if (root.selected) {
+      root.pointerFlash = ""
       root.selected = null
       root.typed = ""
     }
@@ -630,7 +660,12 @@ Item {
   Timer {
     id: flashTimer
     interval: 700
-    onTriggered: root.pointerFlash = ""
+    onTriggered: {
+      root.pointerFlash = ""
+      if (!root.captionOnly) return
+      root.captionOnly = false
+      root.release()
+    }
   }
 
   Process {
@@ -683,10 +718,10 @@ Item {
 
   OverlayWindow {
     id: panel
-    shown: root.opened
-    shownKeyboardFocus: root.yieldFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    shown: root.opened || root.captionOnly
+    shownKeyboardFocus: root.captionOnly ? WlrKeyboardFocus.None : root.yieldFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     WlrLayershell.namespace: "jledesma44-mighty-mouse"
-    mask: root.mode === "scroll" || root.mode === "pointer" ? passThrough : null
+    mask: root.captionOnly || root.mode === "scroll" || root.mode === "pointer" ? passThrough : null
 
     Region { id: passThrough }
 
@@ -745,6 +780,7 @@ Item {
           }
         } else if (event.key === Qt.Key_Backspace) {
           if (root.selected) {
+            root.pointerFlash = ""
             root.selected = null
             root.typed = root.typed.slice(0, -1)
           } else if (root.selectedSub) {
@@ -903,7 +939,7 @@ Item {
       }
 
       Rectangle {
-        visible: root.mode === "labels" && root.selected !== null
+        visible: root.opened && root.mode === "labels" && root.selected !== null
         x: root.selected ? root.selected.x - root.originX - Style.space(2) : 0
         y: root.selected ? root.selected.y - root.originY - Style.space(2) : 0
         width: root.selected ? root.selected.w + Style.space(4) : 0
@@ -1008,11 +1044,13 @@ Item {
         id: copyCaption
         readonly property real localX: root.copiedX - root.originX
         readonly property real localY: root.copiedY - root.originY
-        readonly property real gap: Style.space(18)
+        readonly property real gap: root.mode === "pointer" ? Style.space(18) : Style.space(8)
+        readonly property real itemHeight: root.mode === "labels" && root.selected ? root.selected.h : 0
 
-        visible: root.mode === "pointer" && (root.pointerFlash === "copied" || root.pointerFlash === "nothing")
+        visible: ["copied", "nothing", "noLink"].indexOf(root.pointerFlash) >= 0
+          && (root.mode === "pointer" || (root.mode === "labels" && root.selected !== null))
         x: Math.max(0, Math.min(panel.width - width, localX + Style.space(8)))
-        y: localY + gap + height <= panel.height ? localY + gap : localY - gap - height
+        y: localY + gap + height <= panel.height ? localY + gap : localY - itemHeight - gap - height
         width: copyText.implicitWidth + Style.space(20)
         height: copyText.implicitHeight + Style.space(10)
         radius: Style.cornerRadius
@@ -1025,6 +1063,7 @@ Item {
           anchors.centerIn: parent
           textFormat: Text.PlainText
           text: root.pointerFlash === "nothing" ? strings.t("pointer.nothingToCopy")
+            : root.pointerFlash === "noLink" ? strings.t("clicking.noLink")
             : strings.t("pointer.copied").arg(root.copiedText)
           color: Commons.Color.menu.text
           font.family: Style.font.menuFamily
@@ -1034,7 +1073,7 @@ Item {
       }
 
       Rectangle {
-        visible: root.showLoading || root.status !== "" || root.mode !== "labels" || root.selected !== null
+        visible: root.opened && (root.showLoading || root.status !== "" || root.mode !== "labels" || root.selected !== null)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Style.space(48)

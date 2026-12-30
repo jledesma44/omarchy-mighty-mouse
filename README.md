@@ -67,7 +67,7 @@ You can change every shortcut in the settings panel.
 
 If an app shares nothing (a terminal, a game), the grid opens straight away.
 
-With **Click automatically** switched to **Focus Only** (settings, Clicking tab), typing a label only selects the item; `Space` or `Enter` clicks it, and `Ctrl` with either opens it in a new tab.
+With **Click Automatically** switched to **Focus Only** (settings, Clicking tab), typing a label only selects the item; `Space` or `Enter` clicks it, and `Ctrl` with either opens it in a new tab. `Y` copies the link to the clipboard and closes the mode.
 
 ### Scroll mode
 
@@ -146,6 +146,10 @@ omarchy plugin remove jledesma44.mighty-mouse
 Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The one exception is `Y` in pointer mode, which copies the text you have selected to the clipboard.
 
 ## Changelog
+
+### 1.7.0
+
+- Clicking mode with Focus Only: press `Y` on a selected link to copy its address to the clipboard.
 
 ### 1.6.4
 
