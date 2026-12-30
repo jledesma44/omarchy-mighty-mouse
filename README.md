@@ -147,6 +147,10 @@ Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own
 
 ## Changelog
 
+### 1.6.1
+
+- Settings: the shortcut names are now capitalized the same way on every tab.
+
 ### 1.6.0
 
 - Settings: each tab now has a bold heading, such as **Pointer Mode**.
