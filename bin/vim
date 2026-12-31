@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""VIM mode helper: finds out whether the focused window is a browser or a text editor.
+
+Editor: prints {"vim": "editor", "address": "0x..."}; keys.lua handles the keys. When the app is accessible, it
+then prints {"vim": "caret", "cursor": {...}} each time the text cursor moves, until "cancel".
+Other apps: prints {"vim": "unsupported"} and exits.
+Browser: prints {"window": {...}, "items": [...]} with one item per piece of visible text, then reads
+"caret N", "move h|j|k|l 0|1", "select" and "copy" from stdin, and "cancel" to exit. Each answer is the
+cursor and the selection in global logical pixels: {"vim": "caret", "cursor": {...}, "rects": [...]}.
+The page itself is never changed, only scrolled when the cursor leaves the view.
+"""
+import glob, json, os, re, signal, subprocess, sys, time
+
+IDLE = 600
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.alarm(IDLE)
+
+BROWSER = re.compile(r"^(firefox|org\.mozilla\.|librewolf|zen|floorp|waterfox|chromium|google-chrome|chrome-|brave|"
+                     r"vivaldi|microsoft-edge|opera|helium|thorium|ungoogled)", re.I)
+EDITOR = re.compile(r"^(code|codium|vscodium|com\.microsoft\.vscode|com\.vscodium|cursor|windsurf|dev\.zed|zed|"
+                    r"libreoffice|soffice|onlyoffice|desktopeditors|md\.obsidian|obsidian|sublime|gedit|"
+                    r"org\.gnome\.(gedit|texteditor)|org\.kde\.(kate|kwrite)|kate|kwrite|mousepad|xed|pluma|"
+                    r"featherpad|geany|typora|marktext|jetbrains-|emacs|abiword|focuswriter|ghostwriter|"
+                    r"org\.gnome\.(builder|apostrophe)|lapce|lite-xl|notepadqq|scribus|joplin|logseq)", re.I)
+EDITOR_CATEGORIES = {"TextEditor", "WordProcessor", "IDE"}
+
+EMBEDDED = "\ufffc"
+SCAN_SECONDS = 2.0
+FULL_SECONDS = 4.0
+MAX_NODES = 20000
+MAX_ITEMS = 600
+NEARBY = 80
+INLINE = {"link", "static", "label", "text", "superscript", "subscript", "mark", "content insertion",
+          "content deletion", "image", "footnote"}
+SKIP = {"entry", "password text", "combo box", "spin button", "menu", "list box", "image"}
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def is_editor(window):
+    names = [n for n in (window.get("class"), window.get("initialClass")) if n]
+    if any(EDITOR.match(n) for n in names):
+        return True
+    home = os.path.expanduser("~/.local/share")
+    folders = [home] + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    for name in names:
+        if "/" in name:
+            continue
+        for folder in folders:
+            for path in {name, name.lower()}:
+                try:
+                    with open(os.path.join(folder, "applications", path + ".desktop"), errors="replace") as f:
+                        entry = f.read(65536)
+                except OSError:
+                    continue
+                if re.search(r"^Terminal\s*=\s*true", entry, re.M):
+                    return False
+                found = re.search(r"^Categories\s*=(.*)$", entry, re.M)
+                return bool(found and EDITOR_CATEGORIES & set(found.group(1).strip().split(";")))
+    return False
+
+
+class Segment:
+    __slots__ = ("node", "text", "start", "end", "string", "block", "cell", "lines")
+
+    def __init__(self, node, text, start, end, string, block, cell):
+        self.node, self.text, self.start, self.end = node, text, start, end
+        self.string, self.block, self.cell, self.lines = string, block, cell, None
+
+
+class Page:
+    def __init__(self, scan, frame, window, scale, chromium):
+        self.scan, self.frame, self.window = scan, frame, window
+        self.scale, self.chromium = scale, chromium
+        self.Atspi = scan.Atspi
+        self.view = None
+        self.segments = []
+        self.full = False
+        self.cursor = None
+        self.anchor = None
+        self.goal = None
+
+    # Text positions are in device pixels for both browsers, but Firefox reports elements in logical ones.
+    def node_rect(self, node):
+        e = node.get_extents(self.Atspi.CoordType.WINDOW)
+        f = self.scale if self.chromium else 1.0
+        return e.x / f, e.y / f, e.width / f, e.height / f
+
+    def text_rect(self, segment, start, end):
+        e = self.Atspi.Text.get_range_extents(segment.text, start, end, self.Atspi.CoordType.SCREEN)
+        return e.x / self.scale, e.y / self.scale, e.width / self.scale, e.height / self.scale
+
+    def read(self, full=False):
+        self.segments = []
+        self.full = full
+        self.started = time.monotonic()
+        self.nodes = 0
+        self.limit = FULL_SECONDS if full else SCAN_SECONDS
+        self.walk(self.frame, False, 0, False, 0)
+
+    def walk(self, node, in_doc, block, cell, depth):
+        self.nodes += 1
+        if self.nodes > MAX_NODES or depth > 400 or time.monotonic() - self.started > self.limit:
+            return
+        try:
+            role = node.get_role_name()
+            count = node.get_child_count()
+        except Exception:
+            return
+        ww, wh = self.window["size"]
+        if role == "document web":
+            if not in_doc and not self.scan.is_showing(node):
+                return
+            if not in_doc:
+                x, y, w, h = self.node_rect(node)
+                x0, y0 = max(x, 0), max(y, 0)
+                self.view = (x0, y0, min(x + w, ww), min(y + h, wh))
+            in_doc = True
+        elif in_doc:
+            if role in SKIP or self.scan.holds_user_text(node):
+                return
+            if role not in INLINE:
+                block, cell = self.nodes, "cell" in role
+            if count and not self.full:
+                try:
+                    x, y, w, h = self.node_rect(node)
+                    if w > 0 and h > 0 and (x >= ww or y >= wh or x + w <= 0 or y + h <= 0):
+                        return
+                except Exception:
+                    pass
+        elif not self.scan.is_showing(node) and node is not self.frame:
+            return
+
+        children = 0
+
+        def child(index):
+            try:
+                item = node.get_child_at_index(index)
+            except Exception:
+                item = None
+            if item is not None:
+                self.walk(item, in_doc, block, cell, depth + 1)
+
+        if in_doc and not (self.chromium and count):
+            try:
+                text = node.get_text_iface()
+                string = self.Atspi.Text.get_text(text, 0, -1) if text is not None else ""
+            except Exception:
+                text, string = None, ""
+            start = 0
+            for i in range(len(string) + 1) if text is not None else ():
+                if i < len(string) and string[i] != EMBEDDED:
+                    continue
+                if i > start:
+                    self.segments.append(Segment(node, text, start, i, string[start:i], block, cell))
+                start = i + 1
+                if i < len(string) and children < count:
+                    child(children)
+                    children += 1
+        for index in range(children, count):
+            child(index)
+
+    def lines(self, segment):
+        if segment.lines is not None:
+            return segment.lines
+        lines = []
+        at = segment.start
+        kind = self.Atspi.TextGranularity.LINE
+        while at < segment.end and len(lines) < 2000:
+            try:
+                found = self.Atspi.Text.get_string_at_offset(segment.text, at, kind)
+                start, end = max(found.start_offset, segment.start), min(found.end_offset, segment.end)
+            except Exception:
+                start, end = at, segment.end
+            if not start <= at < end:
+                start, end = at, segment.end
+            shown = segment.string[start - segment.start:end - segment.start].rstrip()
+            if shown:
+                x, y, w, h = self.text_rect(segment, start, start + len(shown))
+                if w > 1 and h > 1:
+                    lines.append((start, start + len(shown), x, y, w, h))
+            at = end
+        segment.lines = lines
+        return lines
+
+    def visible(self, line):
+        if not self.view:
+            return False
+        x0, y0, x1, y1 = self.view
+        _, _, x, y, w, h = line
+        return y >= y0 - 1 and y + h <= y1 + 1 and x < x1 and x + w > x0
+
+    def items(self):
+        wx, wy = self.window["at"]
+        items = []
+        for number, segment in enumerate(self.segments):
+            if len(items) >= MAX_ITEMS:
+                break
+            if not any(c.isalnum() for c in segment.string):
+                continue
+            for start, _, x, y, w, h in filter(self.visible, self.lines(segment)):
+                items.append({"x": round(wx + x), "y": round(wy + y), "w": round(w), "h": round(h),
+                              "role": "text", "name": "", "id": number, "start": start})
+                break
+        return items
+
+    def line_of(self, at):
+        segment = self.segments[at[0]]
+        lines = self.lines(segment)
+        for line in lines:
+            if line[0] <= at[1] < line[1]:
+                return line
+        before = [line for line in lines if line[0] <= at[1]]
+        return before[-1] if before else lines[0] if lines else None
+
+    def forget(self):
+        for segment in self.segments:
+            segment.lines = None
+
+    def refresh(self):
+        """Drops the known positions when the page moved since the last key."""
+        line = self.line_of(self.cursor)
+        if line is None or tuple(self.text_rect(self.segments[self.cursor[0]], line[0], line[1])) != line[2:]:
+            self.forget()
+
+    def read_all(self):
+        if self.full:
+            return False
+        keep = [(self.segments[at[0]], at[1]) if at else None for at in (self.cursor, self.anchor)]
+        old = self.segments
+        self.read(full=True)
+        places = []
+        for item in keep:
+            place = None
+            if item:
+                for number, segment in enumerate(self.segments):
+                    if segment.start == item[0].start and segment.node == item[0].node:
+                        place = (number, item[1])
+                        break
+                if place is None:
+                    self.segments = old
+                    return False
+            places.append(place)
+        self.cursor, self.anchor = places
+        return True
+
+    def step(self, forward):
+        number, at = self.cursor
+        while True:
+            at += 1 if forward else -1
+            segment = self.segments[number]
+            if not segment.start <= at < segment.end:
+                number += 1 if forward else -1
+                if not 0 <= number < len(self.segments):
+                    if not self.read_all():
+                        return None
+                    number, at = self.cursor
+                    continue
+                segment = self.segments[number]
+                if not self.lines(segment):
+                    at = segment.end - 1 if forward else segment.start
+                    continue
+                at = segment.start if forward else segment.end - 1
+            if any(line[0] <= at < line[1] for line in self.lines(segment)):
+                return number, at
+
+    def closest(self, down):
+        here = self.line_of(self.cursor)
+        if here is None:
+            return None
+        _, _, _, y, _, h = here
+        middle = y + h / 2
+        best = None
+        first = max(0, self.cursor[0] - NEARBY)
+        for number in range(first, min(len(self.segments), self.cursor[0] + NEARBY + 1)):
+            for line in self.lines(self.segments[number]):
+                _, _, lx, ly, lw, lh = line
+                away = (ly + lh / 2 - middle) * (1 if down else -1)
+                if away < max(3, min(h, lh) * 0.5):
+                    continue
+                aside = max(lx - self.goal, self.goal - lx - lw, 0)
+                score = away + 3 * aside
+                if best is None or score < best[0]:
+                    best = (score, aside, number, line)
+        return best
+
+    def vertical(self, down):
+        best = self.closest(down)
+        if (best is None or best[1] > 0) and self.read_all():
+            best = self.closest(down) or best
+        if best is None:
+            return None
+        _, _, number, line = best
+        segment = self.segments[number]
+        low, high = line[0], line[1] - 1
+        while low < high:
+            middle = (low + high) // 2
+            x, _, w, _ = self.text_rect(segment, line[0], middle + 1)
+            if x + w <= self.goal:
+                low = middle + 1
+            else:
+                high = middle
+        return number, low
+
+    def character(self):
+        return self.text_rect(self.segments[self.cursor[0]], self.cursor[1], self.cursor[1] + 1)
+
+    def move(self, key, selecting):
+        self.refresh()
+        if not selecting:
+            self.anchor = None
+        elif self.anchor is None:
+            self.anchor = self.cursor
+        if key in "jk":
+            if self.goal is None:
+                x, _, w, _ = self.character()
+                self.goal = x + w / 2
+            target = self.vertical(key == "j")
+        else:
+            self.goal = None
+            target = self.step(key == "l")
+        if target:
+            self.cursor = target
+            self.reveal()
+
+    def reveal(self):
+        line = self.line_of(self.cursor)
+        if line is None or self.visible(line):
+            return
+        segment = self.segments[self.cursor[0]]
+        try:
+            self.Atspi.Text.scroll_substring_to(segment.text, line[0], line[1], self.Atspi.ScrollType.ANYWHERE)
+        except Exception:
+            return
+        last = None
+        for _ in range(12):
+            time.sleep(0.03)
+            now = self.text_rect(segment, line[0], line[1])
+            if now == last and now != line[2:]:
+                break
+            last = now
+        self.forget()
+
+    def span(self):
+        if self.anchor is None:
+            return None
+        first, last = sorted((self.anchor, self.cursor))
+        return first, (last[0], last[1] + 1)
+
+    def pieces(self):
+        span = self.span()
+        if not span:
+            return
+        (first, start), (last, end) = span
+        for number in range(first, last + 1):
+            segment = self.segments[number]
+            yield segment, start if number == first else segment.start, end if number == last else segment.end
+
+    def state(self):
+        wx, wy = self.window["at"]
+
+        def rect(x, y, w, h):
+            return {"x": round(wx + x, 1), "y": round(wy + y, 1), "w": round(max(w, 2), 1), "h": round(h, 1)}
+
+        rects = []
+        for segment, start, end in self.pieces():
+            for line in self.lines(segment):
+                a, b = max(start, line[0]), min(end, line[1])
+                if a >= b or not self.visible(line):
+                    continue
+                rects.append(rect(*(line[2:] if (a, b) == line[:2] else self.text_rect(segment, a, b))))
+        return {"vim": "caret", "cursor": rect(*self.character()), "rects": rects[:400]}
+
+    def selected(self):
+        text, before = "", None
+        for segment, start, end in self.pieces():
+            if not self.lines(segment) and not (segment.string.isspace() and before and segment.block == before.block):
+                continue
+            if before is not None and segment.block != before.block:
+                text = text.rstrip(" ") + ("\t" if segment.cell and before.cell and self.same_row(before, segment) else "\n")
+            text += segment.string[start - segment.start:end - segment.start]
+            before = segment
+        return text.replace("\u00a0", " ")
+
+    def same_row(self, a, b):
+        return abs(self.lines(a)[0][3] - self.lines(b)[0][3]) < 4
+
+
+class Follower:
+    """Reports where the text cursor of an editor window is."""
+
+    def __init__(self, scan, app, frame, window, scale):
+        self.Atspi, self.app, self.window = scan.Atspi, app, window
+        self.pid = window["pid"]
+        self.chromium = (app.get_toolkit_name() or "") == "Chromium"
+        self.factor = scale if self.chromium else 1.0
+        self.frame, self.node, self.last = frame, None, None
+        self.looked = 0
+
+    def focused(self, node, depth=0):
+        self.nodes += 1
+        if self.nodes > MAX_NODES or depth > 200 or time.monotonic() > self.until:
+            return None
+        try:
+            states = node.get_state_set()
+            if states.contains(self.Atspi.StateType.FOCUSED) and node.get_text_iface() is not None \
+                    and self.Atspi.Text.get_caret_offset(node) >= 0:
+                return node
+            if depth > 1 and not states.contains(self.Atspi.StateType.SHOWING):
+                return None
+            count = min(node.get_child_count(), 2000)
+        except Exception:
+            return None
+        for index in range(count):
+            try:
+                child = node.get_child_at_index(index)
+            except Exception:
+                child = None
+            found = child and self.focused(child, depth + 1)
+            if found:
+                return found
+        return None
+
+    def character(self, node, at):
+        e = self.Atspi.Text.get_character_extents(node, at, self.Atspi.CoordType.WINDOW)
+        return (e.x, e.y, e.width, e.height) if e.height > 1 and e.x > 0 and e.y > 0 else None
+
+    def innermost(self, node, at):
+        """Rich text editors make every line, and every bold word, an element of its own inside the text."""
+        for _ in range(20):
+            text = self.Atspi.Text.get_text(node, 0, at + 1) if at >= 0 else ""
+            if text[at:at + 1] != EMBEDDED:
+                break
+            child = node.get_child_at_index(text.count(EMBEDDED) - 1)
+            if child is None or child.get_text_iface() is None:
+                break
+            child.clear_cache_single()
+            node, at = child, max(0, self.Atspi.Text.get_caret_offset(child))
+        return node, at
+
+    def blank_line(self, node, text, low, at):
+        """Chromium gives line breaks no usable position, so a blank line is placed between its neighbours."""
+        e = node.get_extents(self.Atspi.CoordType.WINDOW)
+        start = at - low
+        above = start - 1
+        while above >= 0 and text[above] == "\n":
+            above -= 1
+        below = start
+        while below < len(text) and text[below] == "\n":
+            below += 1
+        before = self.character(node, low + above) if above >= 0 else None
+        after = self.character(node, low + below) if below < len(text) else None
+        line = (before or after or (0, 0, 0, 20 * self.factor))[3]
+        if e.height < 2 * line:
+            return e.x, e.y, e.height
+        x = after[0] if after else e.x
+        if before and after:
+            return x, before[1] + (after[1] - before[1]) * (start - above - 1) / (below - above - 1), line
+        if before:
+            return x, before[1] + line * (start - above - 1), line
+        return (x, after[1] - line * (below - start), line) if after else (e.x, e.y, line)
+
+    def rect(self):
+        # VS Code leaves its text field empty unless its accessibility support is on; only the line would be right.
+        if self.chromium and self.Atspi.Text.get_character_count(self.node) == 0:
+            return None
+        node, at = self.innermost(self.node, self.Atspi.Text.get_caret_offset(self.node))
+        if at < 0:
+            return None
+        count = self.Atspi.Text.get_character_count(node)
+        low = max(0, at - 50)
+        text = self.Atspi.Text.get_text(node, low, min(count, at + 50))
+        here = text[at - low:at - low + 1]
+        place = self.character(node, at) if not self.chromium or here not in ("", "\n") else None
+        if place:
+            x, y, _, h = place
+        else:
+            before = self.character(node, at - 1) if at > low and text[at - low - 1] != "\n" else None
+            if before:
+                x, y, h = before[0] + before[2], before[1], before[3]
+            else:
+                x, y, h = self.blank_line(node, text, low, at)
+        x, y, h = x / self.factor, y / self.factor, h / self.factor
+        width, height = self.window["size"]
+        if h < 2 or not (0 <= x <= width and 0 <= y and y + h <= height):
+            return None
+        wx, wy = self.window["at"]
+        return {"x": round(wx + x, 1), "y": round(wy + y, 1), "w": 0, "h": round(h, 1)}
+
+    def is_focused(self, node):
+        node.clear_cache_single()
+        return node.get_state_set().contains(self.Atspi.StateType.FOCUSED)
+
+    def look(self):
+        """LibreOffice moves the focus to the paragraph with the cursor, usually close to the last one."""
+        self.nodes, self.until = 0, time.monotonic() + 1
+        if self.node is not None:
+            try:
+                parent, index = self.node.get_parent(), self.node.get_index_in_parent()
+                for near in (index + 1, index - 1, index + 2, index - 2):
+                    node = parent.get_child_at_index(near) if near >= 0 else None
+                    if node and self.is_focused(node) and node.get_text_iface() is not None:
+                        return node
+            except Exception:
+                pass
+        self.frame.clear_cache()
+        return self.focused(self.frame)
+
+    # Polled on purpose: at-spi turns accessibility off for the whole desktop when the last event listener leaves.
+    def tell(self):
+        rect = None
+        try:
+            if self.node is None or not self.is_focused(self.node):
+                if self.node is None and time.monotonic() - self.looked < 1:
+                    return True
+                self.looked = time.monotonic()
+                self.node = self.look()
+            if self.node is not None:
+                rect = self.rect()
+        except Exception:
+            self.node = None
+        if rect != self.last:
+            self.last = rect
+            out({"vim": "caret", "cursor": rect})
+        return True
+
+    def place(self):
+        window = active_window()
+        if window and window["address"] == self.window["address"]:
+            self.window = window
+        return True
+
+    def run(self):
+        from gi.repository import GLib
+        loop = GLib.MainLoop()
+
+        def command(*_):
+            line = sys.stdin.readline()
+            if not line or line.strip() == "cancel":
+                loop.quit()
+                return False
+            return True
+
+        GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, command)
+        GLib.timeout_add(40, self.tell)
+        GLib.timeout_add(1000, self.place)
+        self.tell()
+        loop.run()
+
+
+def follow(window):
+    scan = load_scan()
+    signal.alarm(0)
+    app = scan.find_app(window["pid"])
+    frame = app and scan.find_frame(app, window)
+    if frame:
+        Follower(scan, app, frame, window, monitor_scale(scan, window)).run()
+
+
+def monitor_scale(scan, window):
+    for monitor in scan.hyprctl_json("monitors") or []:
+        if monitor.get("id") == window.get("monitor"):
+            return float(monitor.get("scale") or 1.0)
+    return 1.0
+
+
+def load_scan():
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    sys.dont_write_bytecode = True
+    loader = SourceFileLoader("scan", os.path.join(os.path.dirname(os.path.realpath(__file__)), "scan"))
+    module = module_from_spec(spec_from_loader("scan", loader))
+    loader.exec_module(module)
+    signal.alarm(IDLE)
+    return module
+
+
+def active_window():
+    done = subprocess.run(["timeout", "3", "hyprctl", "activewindow", "-j"], capture_output=True, text=True)
+    try:
+        window = json.loads(done.stdout)
+    except ValueError:
+        return None
+    return window if window.get("address") else None
+
+
+def main():
+    window = active_window()
+    if not window:
+        out({"error": "no focused window"})
+        return 1
+    if not BROWSER.match(window.get("class", "")):
+        if not is_editor(window):
+            out({"vim": "unsupported"})
+            return 0
+        out({"vim": "editor", "address": window["address"]})
+        follow(window)
+        return 0
+
+    scan = load_scan()
+    win = {"address": window["address"], "x": window["at"][0], "y": window["at"][1],
+           "w": window["size"][0], "h": window["size"][1]}
+    app = scan.find_app(window["pid"])
+    frame = app and scan.find_frame(app, window)
+    if not frame:
+        out({"error": "not accessible", "window": win})
+        return 1
+    scale = monitor_scale(scan, window)
+    sys.setrecursionlimit(5000)
+    page = Page(scan, frame, window, scale, (app.get_toolkit_name() or "") == "Chromium")
+    # Firefox can answer with empty positions the first time it's asked.
+    for _ in range(3):
+        page.read()
+        items = page.items()
+        if items:
+            break
+        time.sleep(0.15)
+    out({"window": win, "items": items})
+
+    for line in sys.stdin:
+        signal.alarm(IDLE)
+        words = line.split()
+        if not words or words[0] == "cancel":
+            break
+        try:
+            if words[0] == "caret" and len(words) == 2 and words[1].isdigit() and int(words[1]) < len(items):
+                item = items[int(words[1])]
+                page.cursor, page.anchor, page.goal = (item["id"], item["start"]), None, None
+                page.refresh()
+            elif page.cursor is None:
+                continue
+            elif words[0] == "move" and len(words) == 3 and words[1] in ("h", "j", "k", "l"):
+                page.move(words[1], words[2] == "1")
+            elif words[0] == "select":
+                page.anchor = page.anchor or page.cursor
+            elif words[0] == "copy":
+                text = page.selected()
+                if text.strip():
+                    done = subprocess.run(["wl-copy", "--type", "text/plain"], input=text.encode(),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, check=False)
+                    text = text if done.returncode == 0 else ""
+                at = page.state()["cursor"]
+                out({"vim": "copied", "text": " ".join(text[:400].split())[:40], "x": at["x"], "y": at["y"] + at["h"]})
+                continue
+            out(page.state())
+        except Exception as error:
+            print(f"vim: {error!r}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

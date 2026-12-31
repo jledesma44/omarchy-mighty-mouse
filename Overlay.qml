@@ -65,7 +65,16 @@ Item {
   readonly property string pointerPath: Qt.resolvedUrl("bin/pointer").toString().replace(/^file:\/\//, "")
   readonly property string keysPath: Qt.resolvedUrl("keys.lua").toString().replace(/^file:\/\//, "")
   property bool usKeyboard: false
-  readonly property bool labelMode: ["labels", "grid", "sub"].indexOf(mode) >= 0 || (mode === "search" && usKeyboard)
+  property string vimState: ""
+  property string vimAddress: ""
+  property string vimFlash: ""
+  property bool vimSelect: false
+  property var vimCursor: null
+  property var vimRects: []
+  readonly property string vimPath: Qt.resolvedUrl("bin/vim").toString().replace(/^file:\/\//, "")
+  readonly property string keySet: !appKeepsFocus ? "" : mode === "vim" && vimState === "caret" ? "caret"
+    : mode === "vim" && vimState !== "" ? "editor" : "labels"
+  readonly property bool labelMode: ["labels", "grid", "sub", "vim"].indexOf(mode) >= 0 || (mode === "search" && usKeyboard)
   readonly property bool appKeepsFocus: opened && labelMode
   readonly property bool pointerDirs: holdH || holdJ || holdK || holdL
   readonly property int originX: panel.screen ? panel.screen.x : 0
@@ -74,7 +83,7 @@ Item {
     ? { x: panel.screen.x, y: panel.screen.y, w: panel.screen.width, h: panel.screen.height }
     : null
 
-  onAppKeepsFocusChanged: root.captureKeys(root.appKeepsFocus)
+  onKeySetChanged: root.captureKeys()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -96,7 +105,7 @@ Item {
   }
 
   function modeFamily(name) {
-    return ["scroll", "search", "pointer"].indexOf(name) >= 0 ? name : "labels"
+    return ["scroll", "search", "pointer", "vim"].indexOf(name) >= 0 ? name : "labels"
   }
 
   function open(payloadJson) {
@@ -118,6 +127,12 @@ Item {
     root.status = ""
     root.loaded = false
     root.showLoading = false
+    root.vimState = ""
+    root.vimFlash = ""
+    root.vimSelect = false
+    root.vimCursor = null
+    root.vimRects = []
+    vimFlashTimer.stop()
     root.mode = next
     root.query = ""
     root.searchHits = []
@@ -195,8 +210,10 @@ Item {
     return [Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R, Qt.Key_Alt].indexOf(key) >= 0
   }
 
-  function captureKeys(on) {
-    var call = "dofile(" + JSON.stringify(root.keysPath) + ")." + (on ? "grab" : "release") + "(" + Date.now() + ")"
+  function captureKeys() {
+    var action = { labels: "grab", caret: "caret", editor: "editor" }[root.keySet] || "release"
+    var extra = action === "editor" ? ", " + JSON.stringify(root.vimAddress) : ""
+    var call = "dofile(" + JSON.stringify(root.keysPath) + ")." + action + "(" + Date.now() + extra + ")"
     Quickshell.execDetached(["hyprctl", "eval", call])
   }
 
@@ -208,13 +225,15 @@ Item {
       var key = data.split(" ")
       if (key[0] === "mighty-mouse-key" && root.appKeepsFocus) {
         if (root.mode === "search") root.searchInput(key[2], key[1])
+        else if (root.keySet === "caret" || root.keySet === "editor") root.vimKey(key[2])
         else root.labelKey(key[2], key[1])
       }
       return
     }
     if (name === "configreloaded") {
       layoutCheck.running = true
-      if (root.appKeepsFocus) root.captureKeys(true)
+      if (root.keySet === "editor") root.vimState = "normal"
+      if (root.appKeepsFocus) root.captureKeys()
       return
     }
     if (!root.opened) return
@@ -275,7 +294,12 @@ Item {
       root.linkCopied(line)
       return
     }
-    if (root.loaded || root.restarting) return
+    if (root.restarting) return
+    if (root.mode === "vim" && line.indexOf("{\"vim\":") === 0) {
+      root.vimReceived(line)
+      return
+    }
+    if (root.loaded) return
     root.loaded = true
     loadingDelay.stop()
     root.showLoading = false
@@ -318,11 +342,78 @@ Item {
       return
     }
     if (!result.error) return
-    if (result.error === "noWindow" || root.win) {
+    if (root.mode === "vim") {
+      root.status = result.error === "noWindow" ? "noWindow" : "noText"
+      statusClose.restart()
+    } else if (result.error === "noWindow" || root.win) {
       root.enterGrid()
     } else {
       root.status = result.error
       statusClose.restart()
+    }
+  }
+
+  function vimReceived(line) {
+    var data
+    try { data = JSON.parse(line) } catch (e) { return }
+    if (!root.opened) return
+    if (data.vim === "caret" && root.keySet === "editor") {
+      root.vimCursor = data.cursor || null
+    } else if (data.vim === "caret") {
+      if (!data.cursor || root.vimState !== "caret") return
+      root.vimCursor = data.cursor
+      root.vimRects = Array.isArray(data.rects) ? data.rects : []
+    } else if (data.vim === "copied") {
+      root.vimCopied(String(data.text || ""), Number(data.x) || 0, Number(data.y) || 0)
+    } else {
+      root.loaded = true
+      loadingDelay.stop()
+      root.showLoading = false
+      if (data.vim === "editor" && /^0x[0-9a-f]+$/.test(String(data.address))) {
+        root.vimAddress = data.address
+        root.vimState = "normal"
+      } else {
+        root.status = "unsupported"
+        statusClose.restart()
+      }
+    }
+  }
+
+  function vimCopied(text, x, y) {
+    root.copiedText = text
+    root.copiedX = x
+    root.copiedY = y
+    root.pointerFlash = text ? "copied" : "nothing"
+    flashTimer.interval = 2000
+    flashTimer.restart()
+    if (!text) return
+    root.leaveMode()
+    root.vimCursor = null
+    root.vimRects = []
+    root.captionOnly = true
+    root.opened = false
+  }
+
+  function vimKey(key) {
+    if (key === "escape") {
+      root.dismiss()
+    } else if (root.keySet === "caret") {
+      if (key === "select") {
+        root.vimSelect = true
+        root.send("select", true)
+      } else if (key === "unselect") {
+        root.vimSelect = false
+      } else if (key === "copy") {
+        root.send("copy", true)
+      } else if ("hjkl".indexOf(key) >= 0) {
+        root.send("move " + key + (root.vimSelect ? " 1" : " 0"), true)
+      }
+    } else if (["normal", "insert", "visual", "line"].indexOf(key) >= 0) {
+      root.vimState = key
+      if (key !== "normal") root.vimFlash = ""
+    } else if (["copied", "cut", "nothing"].indexOf(key) >= 0) {
+      root.vimFlash = key
+      vimFlashTimer.restart()
     }
   }
 
@@ -379,6 +470,10 @@ Item {
       root.subs = Labels.subCells(hit)
       root.typed = ""
       root.mode = "sub"
+    } else if (root.mode === "vim") {
+      root.items = []
+      root.vimState = "caret"
+      root.send("caret " + hit.index, true)
     } else if (button === "middle") {
       root.clickAt(hit, "middle")
     } else if (root.clickMode === "focus") {
@@ -400,7 +495,7 @@ Item {
     } else if (key === "escape") {
       root.dismiss()
     } else if (key === "tab" || key === "backtab") {
-      if (!root.loaded) return
+      if (!root.loaded || root.mode === "vim") return
       if (root.mode === "labels") root.enterGrid()
       else root.leaveGrid()
     } else if (key === "backspace") {
@@ -749,6 +844,12 @@ Item {
     }
   }
 
+  Timer {
+    id: vimFlashTimer
+    interval: 1500
+    onTriggered: root.vimFlash = ""
+  }
+
   Process {
     id: layoutCheck
     command: ["hyprctl", "getoption", "input:kb_layout", "-j"]
@@ -777,7 +878,7 @@ Item {
 
   Process {
     id: helper
-    command: root.mode !== "scroll" ? [root.helperPath]
+    command: root.mode === "vim" ? [root.vimPath] : root.mode !== "scroll" ? [root.helperPath]
       : root.scrollAddress ? [root.helperPath, "--scroll", "--address", root.scrollAddress]
       : [root.helperPath, "--scroll"]
     stdout: SplitParser {
@@ -796,12 +897,13 @@ Item {
         root.pressed = false
         root.release()
       }
+      if (root.opened && root.mode === "vim" && root.vimState === "caret") root.dismiss()
     }
   }
 
   Timer {
     interval: 65000
-    running: helper.running
+    running: helper.running && root.mode !== "vim"
     onTriggered: helper.running = false
   }
 
@@ -873,7 +975,7 @@ Item {
       }
 
       Repeater {
-        model: root.mode === "labels" ? root.items : []
+        model: root.mode === "labels" || root.mode === "vim" ? root.items : []
 
         delegate: Rectangle {
           id: tag
@@ -888,8 +990,8 @@ Item {
           readonly property real below: localY + modelData.h - height / 2
           readonly property real above: localY - height / 2
 
-          x: Math.max(0, Math.min(panel.width - width, localX + (modelData.w - width) / 2))
-          y: Math.max(0, below + height <= panel.height ? below : above)
+          x: Math.max(0, Math.min(panel.width - width, root.mode === "vim" ? localX - width / 2 : localX + (modelData.w - width) / 2))
+          y: Math.max(0, root.mode !== "vim" && below + height <= panel.height ? below : above)
           width: labelText.implicitWidth + Style.space(6)
           height: labelText.implicitHeight + Style.space(2)
           radius: Style.space(3)
@@ -922,6 +1024,31 @@ Item {
             }
           }
         }
+      }
+
+      Repeater {
+        model: root.vimRects
+
+        delegate: Rectangle {
+          required property var modelData
+          x: modelData.x - root.originX
+          y: modelData.y - root.originY
+          width: modelData.w
+          height: modelData.h
+          color: Qt.alpha(Commons.Color.accent, 0.35)
+        }
+      }
+
+      Rectangle {
+        readonly property bool bar: root.keySet === "editor"
+        visible: root.vimCursor !== null && root.vimState !== "insert"
+        x: root.vimCursor ? root.vimCursor.x - root.originX - (bar ? width / 2 : 0) : 0
+        y: root.vimCursor ? root.vimCursor.y - root.originY : 0
+        width: bar ? 5 : root.vimCursor ? Math.max(3, root.vimCursor.w) : 0
+        height: root.vimCursor ? root.vimCursor.h : 0
+        color: Qt.alpha(Commons.Color.accent, bar ? 1 : 0.55)
+        border.width: 1
+        border.color: Commons.Color.accent
       }
 
       Repeater {
@@ -1098,7 +1225,7 @@ Item {
         readonly property real itemHeight: root.mode === "labels" && root.selected ? root.selected.h : 0
 
         visible: ["copied", "nothing", "noLink"].indexOf(root.pointerFlash) >= 0
-          && (root.mode === "pointer" || (root.mode === "labels" && root.selected !== null))
+          && (root.mode === "pointer" || root.mode === "vim" || (root.mode === "labels" && root.selected !== null))
         x: Math.max(0, Math.min(panel.width - width, localX + Style.space(8)))
         y: localY + gap + height <= panel.height ? localY + gap : localY - itemHeight - gap - height
         width: copyText.implicitWidth + Style.space(20)
@@ -1139,6 +1266,11 @@ Item {
           anchors.centerIn: parent
           textFormat: Text.PlainText
           text: root.status ? strings.t("status." + root.status)
+            : root.mode === "vim" ? strings.t(!root.loaded ? "vim.loading"
+              : root.vimFlash ? "vim." + root.vimFlash
+              : root.vimState === "" ? "vim.pick"
+              : root.vimState === "caret" ? (root.vimSelect ? "vim.selecting" : "vim.caret")
+              : "vim." + root.vimState)
             : root.mode === "search" ? (!root.loaded ? strings.t("status.loading")
               : root.query === "" ? strings.t("search.prompt")
               : root.searchHits.length === 0 ? strings.t("search.none").arg(root.query)

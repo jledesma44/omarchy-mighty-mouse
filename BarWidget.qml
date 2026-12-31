@@ -23,6 +23,7 @@ Panel {
   property string scrollSpeed: "normal"
   property string searchKeybind: "SUPER + PERIOD"
   property string pointerKeybind: "SUPER + P"
+  property string vimKeybind: "SUPER + N"
   property bool recording: false
   property string recordingField: ""
   property string keybindError: ""
@@ -32,8 +33,8 @@ Panel {
   property var queue: []
 
   readonly property string settingsPath: Qt.resolvedUrl("bin/settings").toString().replace(/^file:\/\//, "")
-  readonly property var tabs: ["general", "clicking", "scrolling", "search", "pointer"]
-  readonly property int rowCount: tab === "search" || tab === "pointer" ? 1 : 2
+  readonly property var tabs: ["general", "clicking", "scrolling", "search", "pointer", "vim"]
+  readonly property int rowCount: tab === "search" || tab === "pointer" || tab === "vim" ? 1 : 2
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -80,7 +81,8 @@ Panel {
     if (["slow", "normal", "fast"].indexOf(data.scroll_speed) >= 0) root.scrollSpeed = data.scroll_speed
     if (typeof data.search_keybind === "string" && data.search_keybind.length <= 64) root.searchKeybind = data.search_keybind
     if (typeof data.pointer_keybind === "string" && data.pointer_keybind.length <= 64) root.pointerKeybind = data.pointer_keybind
-    root.errorField = ["scroll_keybind", "search_keybind", "pointer_keybind"].indexOf(data.field) >= 0 ? data.field : "keybind"
+    if (typeof data.vim_keybind === "string" && data.vim_keybind.length <= 64) root.vimKeybind = data.vim_keybind
+    root.errorField = ["scroll_keybind", "search_keybind", "pointer_keybind", "vim_keybind"].indexOf(data.field) >= 0 ? data.field : "keybind"
     if (data.error === "taken") {
       root.keybindError = "taken"
       root.takenBy = typeof data.taken_by === "string" ? data.taken_by.slice(0, 80) : ""
@@ -102,6 +104,10 @@ Panel {
     }
     if (root.tab === "pointer") {
       if (row === 0) root.startRecording("pointer_keybind")
+      return
+    }
+    if (root.tab === "vim") {
+      if (row === 0) root.startRecording("vim_keybind")
       return
     }
     if (root.tab === "scrolling") {
@@ -189,7 +195,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(460))
+    contentWidth: panel.fittedContentWidth(Style.space(500))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -271,7 +277,8 @@ Panel {
             { value: "clicking", label: strings.t("tab.clicking") },
             { value: "scrolling", label: strings.t("tab.scrolling") },
             { value: "search", label: strings.t("tab.search") },
-            { value: "pointer", label: strings.t("tab.pointer") }
+            { value: "pointer", label: strings.t("tab.pointer") },
+            { value: "vim", label: strings.t("tab.vim") }
           ]
           value: root.tab
           focusable: false
@@ -347,6 +354,22 @@ Panel {
             title: strings.t("pointer.keybind")
             hint: strings.t("pointer.keybindHint")
             cap: KeyNames.pretty(root.pointerKeybind)
+          }
+        }
+
+        Column {
+          visible: root.tab === "vim"
+          width: parent.width
+          spacing: Style.space(8)
+
+          KeyRow {
+            width: parent.width
+            tabName: "vim"
+            rowIndex: 0
+            field: "vim_keybind"
+            title: strings.t("vim.keybind")
+            hint: strings.t("vim.keybindHint")
+            cap: KeyNames.pretty(root.vimKeybind)
           }
         }
 

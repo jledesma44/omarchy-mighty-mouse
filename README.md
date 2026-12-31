@@ -1,6 +1,6 @@
 # Mighty Mouse
 
-Use your mouse from the keyboard in Omarchy. Press a shortcut and Mighty Mouse puts short labels on every button and link in the focused window: type a label to click it. When an app doesn't share its buttons, a lettered grid lets you click anywhere. Scroll mode finds each scrollable section of a page so you can pick which one to scroll, search mode finds buttons by name, and pointer mode drives the real pointer with H J K L.
+Use your mouse from the keyboard in Omarchy. Press a shortcut and Mighty Mouse puts short labels on every button and link in the focused window: type a label to click it. When an app doesn't share its buttons, a lettered grid lets you click anywhere. Scroll mode finds each scrollable section of a page so you can pick which one to scroll, search mode finds buttons by name, pointer mode drives the real pointer with H J K L, and VIM mode selects text in browsers and edits in text editors with VIM keys.
 
 ![Mighty Mouse labels on an app](preview.png)
 
@@ -45,6 +45,7 @@ The last two matter: without them, the shell and the shortcuts can keep running 
 | `Super` `'` | Scroll mode |
 | `Super` `.` | Search mode |
 | `Super` `P` | Pointer mode |
+| `Super` `N` | VIM mode |
 
 Press another mode's shortcut to switch straight to it, or the same one again to close. `Esc` closes from any mode.
 
@@ -105,6 +106,41 @@ To copy text, move the pointer to where it starts, hold `V` and move to the end,
 
 Pointer mode keeps the cursor visible while it's open, and closes itself if a menu or panel takes the keyboard.
 
+### VIM mode
+
+Works in browsers and text editors, and does something different in each.
+
+**In a browser**, every piece of text on the page gets a label. Type one to place a cursor there.
+
+| Keys | Action |
+|---|---|
+| `H` `J` `K` `L` | Move the cursor; the page scrolls when it reaches the edge |
+| Hold `V` + `H` `J` `K` `L` | Select text |
+| `Y` | Copy the selection and close |
+| `Esc` | Close |
+
+The page itself isn't clicked or changed. Browsers need accessibility on, as for labels.
+
+**In a text editor** (VS Code, LibreOffice, Obsidian, Kate, gedit and others), it starts in normal mode. Terminals, and so Neovim, are left out.
+
+| Keys | Action |
+|---|---|
+| `H` `J` `K` `L` | Move the cursor |
+| `I` | Insert mode: type as usual. `Esc` goes back to normal |
+| Hold `V` + `H` `J` `K` `L` | Select text |
+| `Shift` `V`, then `J` / `K` | Select whole lines |
+| `Y` | Copy the selection |
+| `X` or `D` | Cut the selection |
+| `N` | Back to normal mode, dropping the selection |
+| `Esc` in normal mode | Close |
+
+Outside insert mode, a thicker cursor in your theme's accent color marks your place, so you can tell the modes apart. This needs accessibility on, and in some apps a bit more:
+
+- **VS Code:** set `"editor.accessibilitySupport": "on"` in its settings.
+- **Obsidian and other Electron apps:** start them with `--force-renderer-accessibility` (see the table of apps below).
+
+Without it, the keys still work but the cursor looks the same in every mode.
+
 ## Settings
 
 Click the mouse icon on the bar (right-click it to show labels). Use `H`/`L` to change tab, `J`/`K` to pick a row, and `Space` or `Enter` to change it.
@@ -112,7 +148,7 @@ Click the mouse icon on the bar (right-click it to show labels). Use `H`/`L` to 
 - **General:** launch at login, and accessibility.
 - **Clicking:** the clicking shortcut, and whether typing a label clicks it right away or only selects it (Focus Only).
 - **Scrolling:** the scroll shortcut and scroll speed.
-- **Search** and **Pointer:** their shortcuts.
+- **Search**, **Pointer** and **VIM:** their shortcuts.
 
 Settings are saved in `~/.config/omarchy/mighty-mouse.json`.
 
@@ -143,9 +179,13 @@ omarchy plugin remove jledesma44.mighty-mouse
 
 ## What it runs
 
-Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The one exception is `Y` in pointer mode, which copies the text you have selected to the clipboard.
+Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own scripts in `bin/`, plus `hyprctl`, `wlrctl`, `gsettings`, `busctl`, `wl-paste`, `wl-copy` and `omarchy-notification-send`. It makes no network requests, needs no root access after setup, and reads the screen only through the accessibility tree of the focused window. It never reads the contents of password fields, text boxes or other editable areas; those are labelled by their accessible name or description only. The exceptions are the copy and cut keys in pointer and VIM mode, which put the text you have selected on the clipboard.
 
 ## Changelog
+
+### 1.8.0
+
+- New **VIM mode** (`Super` `N`). In a browser, pick any text by its label, select with `V` + `H` `J` `K` `L` and copy with `Y`. In a text editor, move, type, select, copy and cut with VIM keys. A thicker cursor in your theme's accent color shows when you're not in insert mode.
 
 ### 1.7.2
 
