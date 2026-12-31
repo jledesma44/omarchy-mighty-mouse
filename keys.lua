@@ -1,5 +1,12 @@
 local NAMESPACE = "jledesma44-mighty-mouse"
 local EVENT = "mighty-mouse-key"
+local SYMBOLS = {
+  { "1", "1", "!" }, { "2", "2", "@" }, { "3", "3", "#" }, { "4", "4", "$" }, { "5", "5", "%" },
+  { "6", "6", "^" }, { "7", "7", "&" }, { "8", "8", "*" }, { "9", "9", "(" }, { "0", "0", ")" },
+  { "MINUS", "-", "_" }, { "EQUAL", "=", "+" }, { "COMMA", ",", "<" }, { "PERIOD", ".", ">" },
+  { "SLASH", "/", "?" }, { "SEMICOLON", ";", ":" }, { "APOSTROPHE", "'", '"' }, { "GRAVE", "`", "~" },
+  { "BRACKETLEFT", "[", "{" }, { "BRACKETRIGHT", "]", "}" }, { "BACKSLASH", "\\", "|" },
+}
 
 mighty_mouse_keys = mighty_mouse_keys or { binds = {}, turn = 0 }
 local state = mighty_mouse_keys
@@ -24,8 +31,7 @@ local function check_later(delay)
 end
 
 local function add(keys, name, opts)
-  local action = name and hl.dsp.event(EVENT .. " " .. name) or hl.dsp.no_op()
-  state.binds[#state.binds + 1] = hl.bind(keys, action, opts)
+  state.binds[#state.binds + 1] = hl.bind(keys, hl.dsp.event(EVENT .. " " .. name), opts)
 end
 
 local function grab(turn)
@@ -38,17 +44,20 @@ local function grab(turn)
     add("CTRL + " .. key, "middle " .. name)
   end
   for letter in ("abcdefghijklmnopqrstuvwxyz"):gmatch(".") do with_modifiers(letter:upper(), letter) end
-  with_modifiers("SPACE", "confirm")
-  with_modifiers("RETURN", "confirm")
-  with_modifiers("KP_Enter", "confirm")
+  with_modifiers("SPACE", "space")
+  with_modifiers("RETURN", "enter")
+  with_modifiers("KP_Enter", "enter")
   add("ESCAPE", "left escape")
   add("BACKSPACE", "left backspace", { repeating = true })
   add("TAB", "left tab")
-  add("SHIFT + TAB", "left tab")
-  add("SLASH", "left slash")
+  add("SHIFT + TAB", "left backtab")
+  add("DOWN", "left down")
+  add("UP", "left up")
   add("mouse:272", "left escape")
-  for digit = 0, 9 do add(tostring(digit)) end
-  for _, key in ipairs({ "MINUS", "EQUAL", "COMMA", "PERIOD", "SEMICOLON", "APOSTROPHE" }) do add(key) end
+  for _, symbol in ipairs(SYMBOLS) do
+    add(symbol[1], "left " .. symbol[2])
+    add("SHIFT + " .. symbol[1], "right " .. symbol[3])
+  end
   if not state.watching then
     state.watching = true
     hl.on("layer.closed", function() check_later(400) end)

@@ -64,7 +64,8 @@ Item {
   readonly property string scrollPath: Qt.resolvedUrl("bin/scroll").toString().replace(/^file:\/\//, "")
   readonly property string pointerPath: Qt.resolvedUrl("bin/pointer").toString().replace(/^file:\/\//, "")
   readonly property string keysPath: Qt.resolvedUrl("keys.lua").toString().replace(/^file:\/\//, "")
-  readonly property bool labelMode: ["labels", "grid", "sub"].indexOf(mode) >= 0
+  property bool usKeyboard: false
+  readonly property bool labelMode: ["labels", "grid", "sub"].indexOf(mode) >= 0 || (mode === "search" && usKeyboard)
   readonly property bool appKeepsFocus: opened && labelMode
   readonly property bool pointerDirs: holdH || holdJ || holdK || holdL
   readonly property int originX: panel.screen ? panel.screen.x : 0
@@ -200,18 +201,23 @@ Item {
   }
 
   function focusMoved(event) {
-    if (!root.opened || !event) return
+    if (!event) return
     var name = String(event.name)
     var data = String(event.data || "")
     if (name === "custom") {
       var key = data.split(" ")
-      if (key[0] === "mighty-mouse-key" && root.appKeepsFocus) root.labelKey(key[2], key[1])
+      if (key[0] === "mighty-mouse-key" && root.appKeepsFocus) {
+        if (root.mode === "search") root.searchInput(key[2], key[1])
+        else root.labelKey(key[2], key[1])
+      }
       return
     }
     if (name === "configreloaded") {
+      layoutCheck.running = true
       if (root.appKeepsFocus) root.captureKeys(true)
       return
     }
+    if (!root.opened) return
     if (name === "activewindowv2") {
       var address = root.bareAddress(data)
       if (address && address !== root.homeAddress) root.switchedAway()
@@ -384,7 +390,7 @@ Item {
   }
 
   function labelKey(key, button) {
-    if (key === "slash") {
+    if (key === "/") {
       if (root.mode !== "labels" || !root.loaded || root.items.length === 0) return
       root.selected = null
       root.typed = ""
@@ -393,7 +399,7 @@ Item {
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else if (key === "escape") {
       root.dismiss()
-    } else if (key === "tab") {
+    } else if (key === "tab" || key === "backtab") {
       if (!root.loaded) return
       if (root.mode === "labels") root.enterGrid()
       else root.leaveGrid()
@@ -413,8 +419,10 @@ Item {
       } else {
         root.dismiss()
       }
-    } else if (key === "confirm") {
+    } else if (key === "space" || key === "enter") {
       root.confirm(button)
+    } else if (!/^[a-z]$/.test(key)) {
+      return
     } else if (root.mode === "sub") {
       root.subKey(key, button)
     } else {
@@ -429,24 +437,39 @@ Item {
   }
 
   function searchKey(event, button) {
-    if (event.key === Qt.Key_Escape) {
+    var names = {}
+    names[Qt.Key_Escape] = "escape"
+    names[Qt.Key_Backspace] = "backspace"
+    names[Qt.Key_Tab] = "tab"
+    names[Qt.Key_Backtab] = "backtab"
+    names[Qt.Key_Down] = "down"
+    names[Qt.Key_Up] = "up"
+    names[Qt.Key_Return] = "enter"
+    names[Qt.Key_Enter] = "enter"
+    if (names[event.key]) root.searchInput(names[event.key], button)
+    else if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+             && event.text && event.text.length === 1 && event.text >= " ")
+      root.searchInput(event.text, button)
+  }
+
+  function searchInput(key, button) {
+    if (key === "escape") {
       root.dismiss()
-    } else if (event.key === Qt.Key_Backspace) {
+    } else if (key === "backspace") {
       if (root.query.length > 0) root.setQuery(root.query.slice(0, -1))
       else if (root.items.length > 0) root.mode = "labels"
       else root.dismiss()
-    } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Down) {
+    } else if (key === "tab" || key === "down") {
       if (root.searchHits.length) root.matchIndex = (root.matchIndex + 1) % root.searchHits.length
-    } else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Up) {
+    } else if (key === "backtab" || key === "up") {
       if (root.searchHits.length) root.matchIndex = (root.matchIndex + root.searchHits.length - 1) % root.searchHits.length
-    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+    } else if (key === "enter") {
       var hit = root.searchHits[root.matchIndex]
       if (!hit) return
       if (button === "left") root.activate(hit)
       else root.clickAt(hit, button)
-    } else if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-               && event.text && event.text.length === 1 && event.text >= " ") {
-      root.setQuery(root.query + event.text)
+    } else if (button !== "middle") {
+      root.setQuery(root.query + (key === "space" ? " " : key))
     }
   }
 
@@ -723,6 +746,19 @@ Item {
       if (!root.captionOnly) return
       root.captionOnly = false
       root.release()
+    }
+  }
+
+  Process {
+    id: layoutCheck
+    command: ["hyprctl", "getoption", "input:kb_layout", "-j"]
+    running: true
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var data = null
+        try { data = JSON.parse(text) } catch (e) {}
+        root.usKeyboard = !!data && data.str === "us"
+      }
     }
   }
 

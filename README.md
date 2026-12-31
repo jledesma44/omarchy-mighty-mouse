@@ -147,6 +147,10 @@ Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own
 
 ## Changelog
 
+### 1.7.2
+
+- Search mode no longer closes an open dropdown menu either. This needs a US keyboard layout; with other layouts, search works as before.
+
 ### 1.7.1
 
 - Clicking mode no longer closes an open dropdown menu. Open a menu, start clicking mode again and pick an item inside it.
