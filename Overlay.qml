@@ -63,12 +63,17 @@ Item {
   readonly property string clickPath: Qt.resolvedUrl("bin/click").toString().replace(/^file:\/\//, "")
   readonly property string scrollPath: Qt.resolvedUrl("bin/scroll").toString().replace(/^file:\/\//, "")
   readonly property string pointerPath: Qt.resolvedUrl("bin/pointer").toString().replace(/^file:\/\//, "")
+  readonly property string keysPath: Qt.resolvedUrl("keys.lua").toString().replace(/^file:\/\//, "")
+  readonly property bool labelMode: ["labels", "grid", "sub"].indexOf(mode) >= 0
+  readonly property bool appKeepsFocus: opened && labelMode
   readonly property bool pointerDirs: holdH || holdJ || holdK || holdL
   readonly property int originX: panel.screen ? panel.screen.x : 0
   readonly property int originY: panel.screen ? panel.screen.y : 0
   readonly property var screenRect: panel.screen
     ? { x: panel.screen.x, y: panel.screen.y, w: panel.screen.width, h: panel.screen.height }
     : null
+
+  onAppKeepsFocusChanged: root.captureKeys(root.appKeepsFocus)
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -189,10 +194,24 @@ Item {
     return [Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R, Qt.Key_Alt].indexOf(key) >= 0
   }
 
+  function captureKeys(on) {
+    var call = "dofile(" + JSON.stringify(root.keysPath) + ")." + (on ? "grab" : "release") + "(" + Date.now() + ")"
+    Quickshell.execDetached(["hyprctl", "eval", call])
+  }
+
   function focusMoved(event) {
     if (!root.opened || !event) return
     var name = String(event.name)
     var data = String(event.data || "")
+    if (name === "custom") {
+      var key = data.split(" ")
+      if (key[0] === "mighty-mouse-key" && root.appKeepsFocus) root.labelKey(key[2], key[1])
+      return
+    }
+    if (name === "configreloaded") {
+      if (root.appKeepsFocus) root.captureKeys(true)
+      return
+    }
     if (name === "activewindowv2") {
       var address = root.bareAddress(data)
       if (address && address !== root.homeAddress) root.switchedAway()
@@ -361,6 +380,45 @@ Item {
       root.send("focus " + hit.index, true)
     } else {
       root.activate(hit)
+    }
+  }
+
+  function labelKey(key, button) {
+    if (key === "slash") {
+      if (root.mode !== "labels" || !root.loaded || root.items.length === 0) return
+      root.selected = null
+      root.typed = ""
+      root.mode = "search"
+      root.setQuery("")
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    } else if (key === "escape") {
+      root.dismiss()
+    } else if (key === "tab") {
+      if (!root.loaded) return
+      if (root.mode === "labels") root.enterGrid()
+      else root.leaveGrid()
+    } else if (key === "backspace") {
+      if (root.selected) {
+        root.pointerFlash = ""
+        root.selected = null
+        root.typed = root.typed.slice(0, -1)
+      } else if (root.selectedSub) {
+        root.selectedSub = null
+      } else if (root.mode === "sub") {
+        root.mode = "grid"
+        root.cell = null
+        root.subs = []
+      } else if (root.typed.length > 0) {
+        root.typed = root.typed.slice(0, -1)
+      } else {
+        root.dismiss()
+      }
+    } else if (key === "confirm") {
+      root.confirm(button)
+    } else if (root.mode === "sub") {
+      root.subKey(key, button)
+    } else {
+      root.type(key, button)
     }
   }
 
@@ -719,9 +777,9 @@ Item {
   OverlayWindow {
     id: panel
     shown: root.opened || root.captionOnly
-    shownKeyboardFocus: root.captionOnly ? WlrKeyboardFocus.None : root.yieldFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    shownKeyboardFocus: root.captionOnly || root.labelMode ? WlrKeyboardFocus.None : root.yieldFocus ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     WlrLayershell.namespace: "jledesma44-mighty-mouse"
-    mask: root.captionOnly || root.mode === "scroll" || root.mode === "pointer" ? passThrough : null
+    mask: root.captionOnly || root.labelMode || root.mode === "scroll" || root.mode === "pointer" ? passThrough : null
 
     Region { id: passThrough }
 
@@ -762,50 +820,6 @@ Item {
           root.searchKey(event, button)
           event.accepted = true
           return
-        }
-        if (event.key === Qt.Key_Slash && root.mode === "labels" && root.loaded && root.items.length > 0) {
-          root.selected = null
-          root.typed = ""
-          root.mode = "search"
-          root.setQuery("")
-          event.accepted = true
-          return
-        }
-        if (event.key === Qt.Key_Escape) {
-          root.dismiss()
-        } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-          if (root.loaded) {
-            if (root.mode === "labels") root.enterGrid()
-            else root.leaveGrid()
-          }
-        } else if (event.key === Qt.Key_Backspace) {
-          if (root.selected) {
-            root.pointerFlash = ""
-            root.selected = null
-            root.typed = root.typed.slice(0, -1)
-          } else if (root.selectedSub) {
-            root.selectedSub = null
-          } else if (root.mode === "sub") {
-            root.mode = "grid"
-            root.cell = null
-            root.subs = []
-          } else if (root.typed.length > 0) {
-            root.typed = root.typed.slice(0, -1)
-          } else {
-            root.dismiss()
-          }
-        } else if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-          root.confirm(button)
-        } else if (ctrl && event.key >= Qt.Key_A && event.key <= Qt.Key_Z) {
-          var key = String.fromCharCode(event.key).toLowerCase()
-          if (root.mode === "sub") root.subKey(key, button)
-          else root.type(key, button)
-        } else if (event.text && event.text.length === 1) {
-          var ch = event.text.toLowerCase()
-          if (ch >= "a" && ch <= "z") {
-            if (root.mode === "sub") root.subKey(ch, button)
-            else root.type(ch, button)
-          }
         }
         event.accepted = true
       }

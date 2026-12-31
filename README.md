@@ -147,6 +147,10 @@ Plugins run unsandboxed inside the Omarchy shell. Mighty Mouse only runs its own
 
 ## Changelog
 
+### 1.7.1
+
+- Clicking mode no longer closes an open dropdown menu. Open a menu, start clicking mode again and pick an item inside it.
+
 ### 1.7.0
 
 - Clicking mode with Focus Only: press `Y` on a selected link to copy its address to the clipboard.
